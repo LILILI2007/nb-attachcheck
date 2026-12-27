@@ -62,6 +62,20 @@ This models the image selected by nbconvert 7.17.2 for an HTML data URL.
 It checks SVG first, then PNG, JPEG, or the first remaining MIME type.
 There is no need to install nbconvert to run the check.
 
+* **ambiguous-name** means both the literal reference and its once-decoded
+  name exist in this cell, with different selected MIME types or payloads
+  after removing ASCII whitespace from Base64. For example,
+  `![](<attachment:test space.png>)` can embed the image stored under
+  `test%20space.png` even when `test space.png` holds a different image.
+  Check both originals and give them distinct simple names. The tool
+  cannot determine which picture you intended or compare rendered pixels.
+* **unparsed-space** means simple syntax such as
+  `![plot](attachment:test space.png)` remained plain text despite a
+  matching attachment. See [nbconvert #2247](https://github.com/jupyter/nbconvert/issues/2247).
+  Rename the attachment and update the reference together. This heuristic
+  counts each matching name once per cell. It skips code, complex nested
+  syntax and cells containing an escaped exclamation mark. Plain text
+  examples outside code may trigger it.
 * **raw-html-attachment** flags an HTML tag such as
   `<img width="33" src="attachment:test.png">` in Markdown. In an
   nbconvert 7.17.2 HTML export the URL can remain unchanged even when

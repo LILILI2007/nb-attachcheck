@@ -256,3 +256,36 @@ class ExportTests(unittest.TestCase):
                     self.assertNotIn(b"hidden", proc.stdout + proc.stderr)
             proc = subprocess.run(cmd + ["--nbconvert-html"], capture_output=True)
             self.assertEqual(proc.returncode, 2)
+
+
+class AttachmentNameTests(unittest.TestCase):
+    def rules(self, source, second="/9j/AA==", html=True):
+        assets = {"test space.png": {"image/jpeg": second},
+                  "test%20space.png": {"image/jpeg": "/9j/"}}
+        report = inspect(notebook(md(source, **assets)), nbconvert_html=html)
+        return [f["rule"] for f in report["findings"]]
+
+    def test_distinct(self):
+        for source in ["![](<attachment:test space.png>)", "![](attachment:test%20space.png)",
+                       "![test][ref]\n\n[ref]: attachment:test%20space.png"]:
+            self.assertEqual(self.rules(source), ["ambiguous-name"])
+            self.assertFalse(self.rules(source, html=False))
+
+    def test_same_payload(self):
+        self.assertFalse(self.rules("![](attachment:test%20space.png)", ["/9", "j/\n"]))
+
+    def test_bare_space(self):
+        source = "Before ![plot](attachment:test space.png) after"
+        self.assertEqual(self.rules(source + "\n" + source), ["unparsed-space"])
+        self.assertFalse(self.rules(source, html=False))
+
+    def test_skip_literals(self):
+        image = "![](attachment:test space.png)"
+        for source in ["`" + image + "`", "\\" + image, "~~~\n" + image + "\n~~~",
+                       "![](attachment:absent image.png)", "[](attachment:test space.png)"]:
+            self.assertFalse(self.rules(source))
+
+    def test_unicode_keys(self):
+        assets = {"图.png": {"image/jpeg": "/9j/"}, "%E5%9B%BE.png": {"image/jpeg": "/9j/AA=="}}
+        report = inspect(notebook(md("![](attachment:图.png)", **assets)), nbconvert_html=True)
+        self.assertEqual(report["findings"][0]["rule"], "ambiguous-name")

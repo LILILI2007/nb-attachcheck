@@ -6,6 +6,7 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import os
+import re
 import sys
 from urllib.parse import unquote
 
@@ -48,16 +49,23 @@ def raw_images(tokens):
             yield from raw_images(token["children"])
 
 
-def html_issue(bundle):
-    """Check the data URL payload selected by nbconvert 7.17.2."""
+def selected_payload(bundle):
+    """Return the MIME type and compact payload selected by nbconvert 7.17.2."""
     order = ("image/svg+xml", "image/png", "image/jpeg")
     mime = next((kind for kind in order if kind in bundle), next(iter(bundle)))
     value = bundle[mime]
     if isinstance(value, list) and all(isinstance(line, str) for line in value):
         value = "".join(value)
     if not isinstance(value, str):
-        return "invalid-base64"
+        return mime, None
     compact = value.translate(str.maketrans("", "", " \t\r\n\f"))
+    return mime, compact
+
+
+def html_issue(bundle):
+    mime, compact = selected_payload(bundle)
+    if compact is None:
+        return "invalid-base64"
     if mime == "image/svg+xml" and compact.lstrip("\ufeff").startswith("<"):
         return "raw-svg"
     try:
@@ -70,6 +78,23 @@ def html_issue(bundle):
     if mime in signatures and not decoded.startswith(signatures[mime]):
         return "wrong-signature"
     return None
+
+
+def unparsed_spaces(tokens):
+    """Find simple attachment syntax that survived parsing as adjacent text."""
+    run = []
+    for token in tokens + [None]:
+        if token and token["type"] == "text":
+            run.append(token["raw"])
+            continue
+        if run:
+            for match in re.finditer(r"!\[[^\[\]\n]*\]\(attachment:([^()\n]+)\)", "".join(run)):
+                name = match[1]
+                if " " in name.strip():
+                    yield name
+            run.clear()
+        if token and "children" in token and token["type"] not in ("image", "link"):
+            yield from unparsed_spaces(token["children"])
 
 
 def code_names(cells, stem):
@@ -181,6 +206,12 @@ def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitiv
     for number, source, assets in rows:
         tokens = markdown(source)
         if nbconvert_html:
+            # Mistune turns escaped bangs into plain text too. Be conservative.
+            if r"\!" not in source:
+                for key in sorted(set(unparsed_spaces(tokens)).intersection(assets)):
+                    result["checked"] += 1
+                    result["findings"].append(dict(cell=number, name=key, rule="unparsed-space",
+                        other_cells=[n for n in owners.get(key, []) if n != number][:10]))
             for key in sorted(set(raw_images(tokens))):
                 result["checked"] += 1
                 result["findings"].append(dict(cell=number, name=key, rule="raw-html-attachment",
@@ -195,7 +226,12 @@ def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitiv
             elif nbconvert_html:
                 rule = html_issue(assets[key])
                 if rule is None:
-                    continue
+                    decoded = unquote(key, errors="surrogateescape")
+                    alternate = assets.get(decoded)
+                    if (decoded == key or not isinstance(alternate, dict) or not alternate
+                            or selected_payload(assets[key]) == selected_payload(alternate)):
+                        continue
+                    rule = "ambiguous-name"
             else:
                 continue
             result["findings"].append(dict(cell=number, name=key, rule=rule,
