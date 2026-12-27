@@ -45,7 +45,7 @@ def html_issue(bundle):
     return None
 
 
-def markdown_collisions(cells):
+def markdown_collisions(cells, case_insensitive=False):
     """Model the attachment output dictionary of MarkdownExporter."""
     groups = {}
     for number, cell in enumerate(cells, 1):
@@ -65,7 +65,20 @@ def markdown_collisions(cells):
                        other_cells=[winner], winner_name=name, output_name=basename)
 
 
-def inspect(doc, nbconvert_html=False, nbconvert_markdown=False):
+    if case_insensitive:
+        # Updating a dictionary value keeps the first insertion position.
+        # Only the surviving value for each exact key reaches the writer.
+        outputs = {}
+        for basename, group in groups.items():
+            outputs.setdefault(basename.casefold(), []).append((basename, group[-1]))
+        for variants in outputs.values():
+            spelling, (winner, name) = variants[-1]
+            for _, (number, key) in variants[:-1]:
+                yield dict(cell=number, name=key, rule="markdown-case-overwrite",
+                           other_cells=[winner], winner_name=name, output_name=spelling)
+
+
+def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitive_output=False):
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
         raise ValueError("Expected a v4 notebook with a cells array")
     markdown = mistune.create_markdown(renderer="ast", plugins=["table", "strikethrough"])
@@ -105,8 +118,8 @@ def inspect(doc, nbconvert_html=False, nbconvert_markdown=False):
                 continue
             result["findings"].append(dict(cell=number, name=key, rule=rule,
                 other_cells=[n for n in owners.get(key, []) if n != number][:10]))
-    if nbconvert_markdown:
-        result["findings"].extend(markdown_collisions(doc["cells"]))
+    if nbconvert_markdown or case_insensitive_output:
+        result["findings"].extend(markdown_collisions(doc["cells"], case_insensitive_output))
     return result
 
 
@@ -116,6 +129,8 @@ def main():
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--nbconvert-markdown", action="store_true",
                         help="flag attachment overwrites during Markdown export")
+    parser.add_argument("--case-insensitive-output", action="store_true",
+                        help="include Markdown checks and flag case collisions at write time")
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
@@ -128,7 +143,7 @@ def main():
             if len(data) > 32 * 1024 * 1024:
                 raise ValueError("Notebook exceeds 32 MiB")
             report = inspect(json.loads(data.decode("utf-8-sig")), args.nbconvert_html,
-                             args.nbconvert_markdown)
+                             args.nbconvert_markdown, args.case_insensitive_output)
         except (ValueError, OSError, RecursionError) as exc:
             report = dict(error=str(exc))
             status = 2
@@ -146,7 +161,7 @@ def main():
                 continue
             print("  Checked:", report["checked"])
             for row in report["findings"]:
-                if row["rule"] == "markdown-overwrite":
+                if row["rule"] in ("markdown-overwrite", "markdown-case-overwrite"):
                     print("  Cell", row["cell"], row["rule"], ascii(row["name"]),
                           "overwritten by cell", row["other_cells"][0], ascii(row["winner_name"]),
                           "as", ascii(row["output_name"]))

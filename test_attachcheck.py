@@ -17,6 +17,26 @@ def notebook(*cells):
 
 
 class Tests(unittest.TestCase):
+    def test_case_opt_in(self):
+        doc = notebook(md("", **{"Graph.svg": {}}), md("", **{"graph.svg": {}}))
+        self.assertFalse(inspect(doc, nbconvert_markdown=True)["findings"])
+        self.assertEqual(inspect(doc, case_insensitive_output=True)["findings"], [
+            dict(cell=1, name="Graph.svg", rule="markdown-case-overwrite",
+                 other_cells=[2], winner_name="graph.svg", output_name="graph.svg")])
+
+    def test_two_write_stages(self):
+        doc = notebook(*(md("", **{key: {}}) for key in ("A", "a", "A")))
+        rows = inspect(doc, case_insensitive_output=True)["findings"]
+        self.assertEqual([(r["cell"], r["other_cells"], r["rule"]) for r in rows],
+                         [(1, [3], "markdown-overwrite"), (3, [2], "markdown-case-overwrite")])
+
+    def test_case_raw(self):
+        doc = notebook(md("", **{"x/Fig.png": {}}),
+                       dict(cell_type="raw", source="", attachments={"fig.PNG": {}}))
+        rows = inspect(doc, case_insensitive_output=True)["findings"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["winner_name"], "fig.PNG")
+
     def test_overwrite_order(self):
         doc = notebook(*(md("![](attachment:a)", a={"image/png": x})
                          for x in ("YQ==", "Yg==", "Yw==")))

@@ -93,9 +93,24 @@ basename. It checks all Markdown and raw cell attachments in document
 order, even unreferenced or identical ones. The checked count still
 measures Markdown image references only.
 
-The comparison uses the current OS basename rules and exact spelling.
+For a case-insensitive destination, run
+`python attachcheck.py --case-insensitive-output analysis.ipynb`.
+This includes the Markdown checks above. It also reports
+**markdown-case-overwrite** when different spellings of a basename
+compete on disk. Rename the files so their names differ beyond case.
+
+For example, with Graph.svg, graph.svg, Graph.svg in three cells,
+cell 3 replaces cell 1 in the exporter dictionary. Graph.svg still has
+the first write position. Cell 2 writes graph.svg last and replaces
+cell 3 on a case-insensitive disk. The two findings describe those
+separate steps. For the disk step, output_name is the last spelling
+written. The filesystem may preserve the earlier spelling.
+
+The default Markdown comparison uses exact spelling. The optional
+disk check uses Unicode case folding, an approximation that can differ
+from a specific filesystem. Both use current OS basename rules.
 It assumes valid attachments and standard extraction order. It excludes
-case-insensitive filesystem collisions, code outputs, custom preprocessors
+code outputs, custom preprocessors
 and interactions between separate notebooks. It does not compare payloads.
 
 ## CI and limits
