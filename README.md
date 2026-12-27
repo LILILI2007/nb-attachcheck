@@ -62,6 +62,14 @@ This models the image selected by nbconvert 7.17.2 for an HTML data URL.
 It checks SVG first, then PNG, JPEG, or the first remaining MIME type.
 There is no need to install nbconvert to run the check.
 
+* **raw-html-attachment** flags an HTML tag such as
+  `<img width="33" src="attachment:test.png">` in Markdown. In an
+  nbconvert 7.17.2 HTML export the URL can remain unchanged even when
+  the attachment is present. Try `![](attachment:test.png)` and export
+  again. See [Jupyter #6191](https://github.com/jupyter/notebook/issues/6191).
+  Each unique raw img src counts separately from Markdown references
+  in that cell. This warning takes precedence over payload checks for
+  that tag. It does not verify whether the raw reference exists.
 * **raw-svg** flags XML text where the exporter labels the payload as
   Base64. Export may succeed but leave a broken image. Try a PNG attachment
   or test a Base64-encoded SVG on a copy in your target viewer.
@@ -148,7 +156,10 @@ checked and findings, or an error. Input errors take priority across files.
 Use v4 UTF-8 notebooks up to 32 MiB each.
 
 This checks Markdown image links with the exact attachment: prefix.
-Raw HTML, ordinary links, external files and code output contents are outside scope.
+Only --nbconvert-html checks raw HTML img src in Markdown tokens.
+It skips Markdown code spans and fences. This is not a browser parser.
+Other HTML attributes, ordinary links, external files and code output
+contents are outside scope.
 It does not validate the full notebook schema.
 Mistune syntax can differ from editor and exporter extensions.
 Use trusted inputs. Run `python -m unittest -v` to test.

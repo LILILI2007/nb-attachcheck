@@ -2,6 +2,7 @@
 import argparse
 import base64
 import binascii
+from html.parser import HTMLParser
 import json
 from pathlib import Path
 import os
@@ -19,6 +20,32 @@ def references(tokens):
                 yield url[len("attachment:"):]
         elif "children" in token:
             yield from references(token["children"])
+
+
+class ImageTags(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.names = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            src = dict(attrs).get("src")
+            if src and src.startswith("attachment:"):
+                self.names.add(src[len("attachment:"):])
+
+
+def raw_images(tokens):
+    for token in tokens:
+        if token["type"] in ("inline_html", "block_html"):
+            parser = ImageTags()
+            try:
+                parser.feed(token["raw"])
+                parser.close()
+            except AssertionError as error:
+                raise ValueError("Malformed raw HTML") from error
+            yield from parser.names
+        elif "children" in token:
+            yield from raw_images(token["children"])
 
 
 def html_issue(bundle):
@@ -152,7 +179,13 @@ def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitiv
 
     result = dict(markdown_cells=len(rows), checked=0, findings=[])
     for number, source, assets in rows:
-        for key in sorted(set(references(markdown(source)))):
+        tokens = markdown(source)
+        if nbconvert_html:
+            for key in sorted(set(raw_images(tokens))):
+                result["checked"] += 1
+                result["findings"].append(dict(cell=number, name=key, rule="raw-html-attachment",
+                    other_cells=[n for n in owners.get(key, []) if n != number][:10]))
+        for key in sorted(set(references(tokens))):
             result["checked"] += 1
             if key not in assets:
                 decoded = unquote(key)
@@ -184,7 +217,7 @@ def main():
     parser.add_argument("--include-code-outputs", action="store_true",
                         help="include Markdown checks and compare extracted code output filenames")
     parser.add_argument("--nbconvert-html", action="store_true",
-                        help="check strict base64 and PNG/JPEG signatures for HTML export")
+                        help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
     reports = []
     status = 0

@@ -25,6 +25,29 @@ def code(*outputs):
     return dict(cell_type="code", outputs=list(outputs))
 
 
+class RawHTMLTests(unittest.TestCase):
+    def test_block(self):
+        doc = notebook(md('<div><IMG width="10" SRC="attachment:a&amp;b"></div>'),
+                       md("", **{"a&b": {}}))
+        self.assertEqual(inspect(doc)["checked"], 0)
+        row, = inspect(doc, nbconvert_html=True)["findings"]
+        self.assertEqual(row, dict(cell=1, name="a&b", rule="raw-html-attachment", other_cells=[2]))
+
+    def test_inline(self):
+        doc = notebook(md('text <img src="attachment:p"> <img src="attachment:p"> ![](attachment:p)',
+                          p={"image/png": "iVBORw0KGgo="}))
+        report = inspect(doc, nbconvert_html=True)
+        self.assertEqual(report["checked"], 2)
+        self.assertEqual([r["rule"] for r in report["findings"]], ["raw-html-attachment"])
+
+    def test_examples(self):
+        doc = notebook(md('`<img src="attachment:a">`'),
+                       md('~~~html\n<img src="attachment:b">\n~~~'),
+                       md('<!-- <img src="attachment:c"> -->'),
+                       md('<img src="url"><img data-src="attachment:d"><img src>'))
+        self.assertEqual(inspect(doc, nbconvert_html=True)["checked"], 0)
+
+
 class OutputTests(unittest.TestCase):
     def test_reverse(self):
         doc = notebook(md("", **{"fig.png": {}}), code(plot("plots/fig")))
