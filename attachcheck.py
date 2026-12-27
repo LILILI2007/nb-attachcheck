@@ -4,6 +4,7 @@ import base64
 import binascii
 import json
 from pathlib import Path
+import os
 import sys
 from urllib.parse import unquote
 
@@ -44,7 +45,27 @@ def html_issue(bundle):
     return None
 
 
-def inspect(doc, nbconvert_html=False):
+def markdown_collisions(cells):
+    """Model the attachment output dictionary of MarkdownExporter."""
+    groups = {}
+    for number, cell in enumerate(cells, 1):
+        if cell["cell_type"] not in ("markdown", "raw"):
+            continue
+        assets = cell.get("attachments", {})
+        if not isinstance(assets, dict):
+            raise ValueError(f"Invalid attachments in cell {number}")
+        for key in assets:
+            basename = os.path.basename(key)
+            if basename:
+                groups.setdefault(basename, []).append((number, key))
+    for basename, group in groups.items():
+        winner, name = group[-1]
+        for number, key in group[:-1]:
+            yield dict(cell=number, name=key, rule="markdown-overwrite",
+                       other_cells=[winner], winner_name=name, output_name=basename)
+
+
+def inspect(doc, nbconvert_html=False, nbconvert_markdown=False):
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
         raise ValueError("Expected a v4 notebook with a cells array")
     markdown = mistune.create_markdown(renderer="ast", plugins=["table", "strikethrough"])
@@ -84,6 +105,8 @@ def inspect(doc, nbconvert_html=False):
                 continue
             result["findings"].append(dict(cell=number, name=key, rule=rule,
                 other_cells=[n for n in owners.get(key, []) if n != number][:10]))
+    if nbconvert_markdown:
+        result["findings"].extend(markdown_collisions(doc["cells"]))
     return result
 
 
@@ -91,6 +114,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("notebooks", nargs="+", type=Path)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--nbconvert-markdown", action="store_true",
+                        help="flag attachment overwrites during Markdown export")
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
@@ -102,7 +127,8 @@ def main():
                 data = stream.read(32 * 1024 * 1024 + 1)
             if len(data) > 32 * 1024 * 1024:
                 raise ValueError("Notebook exceeds 32 MiB")
-            report = inspect(json.loads(data.decode("utf-8-sig")), args.nbconvert_html)
+            report = inspect(json.loads(data.decode("utf-8-sig")), args.nbconvert_html,
+                             args.nbconvert_markdown)
         except (ValueError, OSError, RecursionError) as exc:
             report = dict(error=str(exc))
             status = 2
@@ -120,6 +146,11 @@ def main():
                 continue
             print("  Checked:", report["checked"])
             for row in report["findings"]:
+                if row["rule"] == "markdown-overwrite":
+                    print("  Cell", row["cell"], row["rule"], ascii(row["name"]),
+                          "overwritten by cell", row["other_cells"][0], ascii(row["winner_name"]),
+                          "as", ascii(row["output_name"]))
+                    continue
                 print("  Cell", row["cell"], row["rule"], ascii(row["name"]),
                       "same name in", row["other_cells"])
     return status

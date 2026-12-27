@@ -74,6 +74,30 @@ There is no need to install nbconvert to run the check.
 These checks do not render images, parse SVG markup, verify complete
 image integrity or evaluate safety. The default mode skips them.
 
+## Optional Markdown export checks
+
+```sh
+python attachcheck.py --nbconvert-markdown analysis.ipynb
+```
+
+Two cells can each display a different `image.png` in Jupyter. When
+nbconvert 7.17.2 exports Markdown, its attachment dictionary keeps the
+last file for each output basename. Both references can end up showing
+that last image. Give attachments unique filenames across the notebook
+and update each corresponding reference before exporting.
+
+This mode adds a **markdown-overwrite** finding for every earlier entry.
+In JSON, `cell` and `name` identify the earlier entry, `other_cells[0]`
+and `winner_name` identify the last one, and `output_name` is the shared
+basename. It checks all Markdown and raw cell attachments in document
+order, even unreferenced or identical ones. The checked count still
+measures Markdown image references only.
+
+The comparison uses the current OS basename rules and exact spelling.
+It assumes valid attachments and standard extraction order. It excludes
+case-insensitive filesystem collisions, code outputs, custom preprocessors
+and interactions between separate notebooks. It does not compare payloads.
+
 ## CI and limits
 
 Exit 0 means no detected issues, 1 means findings, and 2 means a usage or
@@ -82,8 +106,8 @@ checked and findings, or an error. Input errors take priority across files.
 Use v4 UTF-8 notebooks up to 32 MiB each.
 
 This checks Markdown image links with the exact attachment: prefix.
-Raw HTML, ordinary links, external files, code outputs and unused attachments
-are outside scope. It does not validate the full notebook schema.
+Raw HTML, ordinary links, external files and code outputs are outside scope.
+It does not validate the full notebook schema.
 Mistune syntax can differ from editor and exporter extensions.
 Use trusted inputs. Run `python -m unittest -v` to test.
 

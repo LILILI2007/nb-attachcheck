@@ -17,6 +17,33 @@ def notebook(*cells):
 
 
 class Tests(unittest.TestCase):
+    def test_overwrite_order(self):
+        doc = notebook(*(md("![](attachment:a)", a={"image/png": x})
+                         for x in ("YQ==", "Yg==", "Yw==")))
+        self.assertFalse(inspect(doc)["findings"])
+        rows = inspect(doc, nbconvert_markdown=True)["findings"]
+        self.assertEqual([(r["cell"], r["other_cells"]) for r in rows], [(1, [3]), (2, [3])])
+        self.assertNotIn("YQ==", str(rows))
+
+    def test_unused_and_raw(self):
+        bundle = {"image/png": "eA=="}
+        doc = notebook(md("", **{"fig/x": bundle}),
+                       dict(cell_type="raw", source="", attachments={"x": bundle}))
+        self.assertEqual(inspect(doc, nbconvert_markdown=True)["findings"], [
+            dict(cell=1, rule="markdown-overwrite", name="fig/x", other_cells=[2],
+                 output_name="x", winner_name="x")])
+
+    def test_same_cell(self):
+        bundle = {"image/png": "YQ=="}
+        doc = notebook(md("", **{"a/x": bundle, "b/x": bundle, "y": bundle}))
+        rows = inspect(doc, nbconvert_markdown=True)["findings"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["winner_name"], "b/x")
+
+    def test_distinct(self):
+        self.assertFalse(inspect(notebook(md("", a={}), md("", b={})),
+                                 nbconvert_markdown=True)["findings"])
+
     def test_scope(self):
         report = inspect(notebook(md("![a](attachment:a) ![b](attachment:b)"), md("", a={"image/png": "abc"})))
         self.assertEqual(report["findings"], [
