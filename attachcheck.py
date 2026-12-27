@@ -45,9 +45,62 @@ def html_issue(bundle):
     return None
 
 
-def markdown_collisions(cells, case_insensitive=False):
-    """Model the attachment output dictionary of MarkdownExporter."""
+def code_names(cells, stem):
+    extensions = {"image/png": ".png", "image/jpeg": ".jpg",
+                  "image/svg+xml": ".svg", "application/pdf": ".pdf"}
+    for index, cell in enumerate(cells):
+        if cell["cell_type"] != "code":
+            continue
+        outputs = cell.get("outputs", [])
+        if not isinstance(outputs, list):
+            raise ValueError(f"Invalid outputs in cell {index + 1}")
+        for pos, output in enumerate(outputs):
+            error = f"Invalid output {pos + 1} in cell {index + 1}"
+            if not isinstance(output, dict):
+                raise ValueError(error)
+            if output.get("output_type") not in ("display_data", "execute_result"):
+                continue
+            data, meta = output.get("data"), output.get("metadata", {})
+            if not isinstance(data, dict) or not isinstance(meta, dict):
+                raise ValueError(error)
+            filename = meta.get("filename", "")
+            if not isinstance(filename, str):
+                raise ValueError(error)
+            for mime, ext in extensions.items():
+                if mime not in data:
+                    continue
+                if filename:
+                    name = os.path.basename(filename)
+                    if not name:
+                        continue
+                    if not name.endswith(ext):
+                        name += ext
+                else:
+                    name = f"{stem}_{index}_{pos}{ext}"
+                yield name, (index + 1, name, pos + 1)
+
+
+def overwrite(rule, source, destination, spelling):
+    cell, name, output = source
+    winner, winner_name, other_output = destination
+    row = dict(cell=cell, name=name, rule=rule, other_cells=[winner],
+               winner_name=winner_name, output_name=spelling)
+    if output is not None:
+        row["output"] = output
+    if other_output is not None:
+        row["other_output"] = other_output
+    return row
+
+
+def markdown_collisions(cells, case_insensitive=False, output_stem=None):
+    """Model output extraction, attachment extraction and disk writes in order."""
     groups = {}
+    if output_stem is not None:
+        for name, entry in code_names(cells, output_stem):
+            if name in groups:
+                yield overwrite("duplicate-code-output", entry, groups[name][0], name)
+                return  # nbconvert aborts before attachment extraction
+            groups[name] = [entry]
     for number, cell in enumerate(cells, 1):
         if cell["cell_type"] not in ("markdown", "raw"):
             continue
@@ -57,28 +110,24 @@ def markdown_collisions(cells, case_insensitive=False):
         for key in assets:
             basename = os.path.basename(key)
             if basename:
-                groups.setdefault(basename, []).append((number, key))
+                groups.setdefault(basename, []).append((number, key, None))
     for basename, group in groups.items():
-        winner, name = group[-1]
-        for number, key in group[:-1]:
-            yield dict(cell=number, name=key, rule="markdown-overwrite",
-                       other_cells=[winner], winner_name=name, output_name=basename)
-
+        for entry in group[:-1]:
+            yield overwrite("markdown-overwrite", entry, group[-1], basename)
 
     if case_insensitive:
         # Updating a dictionary value keeps the first insertion position.
-        # Only the surviving value for each exact key reaches the writer.
         outputs = {}
         for basename, group in groups.items():
             outputs.setdefault(basename.casefold(), []).append((basename, group[-1]))
         for variants in outputs.values():
-            spelling, (winner, name) = variants[-1]
-            for _, (number, key) in variants[:-1]:
-                yield dict(cell=number, name=key, rule="markdown-case-overwrite",
-                           other_cells=[winner], winner_name=name, output_name=spelling)
+            spelling, winner = variants[-1]
+            for _, entry in variants[:-1]:
+                yield overwrite("markdown-case-overwrite", entry, winner, spelling)
 
 
-def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitive_output=False):
+def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitive_output=False,
+            output_stem=None):
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
         raise ValueError("Expected a v4 notebook with a cells array")
     markdown = mistune.create_markdown(renderer="ast", plugins=["table", "strikethrough"])
@@ -118,8 +167,9 @@ def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitiv
                 continue
             result["findings"].append(dict(cell=number, name=key, rule=rule,
                 other_cells=[n for n in owners.get(key, []) if n != number][:10]))
-    if nbconvert_markdown or case_insensitive_output:
-        result["findings"].extend(markdown_collisions(doc["cells"], case_insensitive_output))
+    if nbconvert_markdown or case_insensitive_output or output_stem is not None:
+        result["findings"].extend(markdown_collisions(doc["cells"], case_insensitive_output,
+                                                      output_stem))
     return result
 
 
@@ -131,6 +181,8 @@ def main():
                         help="flag attachment overwrites during Markdown export")
     parser.add_argument("--case-insensitive-output", action="store_true",
                         help="include Markdown checks and flag case collisions at write time")
+    parser.add_argument("--include-code-outputs", action="store_true",
+                        help="include Markdown checks and compare extracted code output filenames")
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
@@ -143,7 +195,8 @@ def main():
             if len(data) > 32 * 1024 * 1024:
                 raise ValueError("Notebook exceeds 32 MiB")
             report = inspect(json.loads(data.decode("utf-8-sig")), args.nbconvert_html,
-                             args.nbconvert_markdown, args.case_insensitive_output)
+                             args.nbconvert_markdown, args.case_insensitive_output,
+                             path.stem if args.include_code_outputs else None)
         except (ValueError, OSError, RecursionError) as exc:
             report = dict(error=str(exc))
             status = 2
@@ -161,10 +214,20 @@ def main():
                 continue
             print("  Checked:", report["checked"])
             for row in report["findings"]:
+                if row["rule"] == "duplicate-code-output":
+                    print("  Cell", row["cell"], "output", row["output"], row["rule"],
+                          ascii(row["name"]), "first in cell", row["other_cells"][0],
+                          "output", row["other_output"])
+                    continue
                 if row["rule"] in ("markdown-overwrite", "markdown-case-overwrite"):
-                    print("  Cell", row["cell"], row["rule"], ascii(row["name"]),
-                          "overwritten by cell", row["other_cells"][0], ascii(row["winner_name"]),
-                          "as", ascii(row["output_name"]))
+                    source = f"Cell {row['cell']}"
+                    target = f"cell {row['other_cells'][0]}"
+                    if "output" in row:
+                        source += f" output {row['output']}"
+                    if "other_output" in row:
+                        target += f" output {row['other_output']}"
+                    print(" ", source, row["rule"], ascii(row["name"]), "overwritten by",
+                          target, ascii(row["winner_name"]), "as", ascii(row["output_name"]))
                     continue
                 print("  Cell", row["cell"], row["rule"], ascii(row["name"]),
                       "same name in", row["other_cells"])

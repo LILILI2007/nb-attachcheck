@@ -16,6 +16,67 @@ def notebook(*cells):
     return dict(nbformat=4, nbformat_minor=4, metadata={}, cells=list(cells))
 
 
+def plot(filename="", mime="image/png"):
+    return dict(output_type="display_data", data={mime: "payload"},
+                metadata={"filename": filename})
+
+
+def code(*outputs):
+    return dict(cell_type="code", outputs=list(outputs))
+
+
+class OutputTests(unittest.TestCase):
+    def test_reverse(self):
+        doc = notebook(md("", **{"fig.png": {}}), code(plot("plots/fig")))
+        self.assertFalse(inspect(doc, nbconvert_markdown=True)["findings"])
+        row, = inspect(doc, output_stem="chart")["findings"]
+        self.assertEqual((row["cell"], row["other_cells"], row["output"]), (2, [1], 1))
+        self.assertNotIn("payload", str(row))
+
+    def test_cli_stem(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "two words.ipynb"
+            doc = notebook(code(plot()), md("", **{"two words_0_0.png": {}}))
+            path.write_text(json.dumps(doc), encoding="utf8")
+            proc = subprocess.run([sys.executable, str(Path(__file__).with_name("attachcheck.py")),
+                                   "--include-code-outputs", "--json", str(path)], capture_output=True)
+            self.assertEqual(proc.returncode, 1)
+            self.assertEqual(json.loads(proc.stdout)[0]["findings"][0]["output"], 1)
+            self.assertNotIn(b"payload", proc.stdout)
+
+    def test_automatic(self):
+        out = plot(mime="image/jpeg")
+        out["output_type"] = "execute_result"
+        doc = notebook(md(""), code({"output_type": "stream"}, out),
+                       md("", **{"a.b_1_1.jpg": {}}))
+        row, = inspect(doc, output_stem="a.b")["findings"]
+        self.assertEqual(row["name"], "a.b_1_1.jpg")
+        self.assertEqual(row["output"], 2)
+
+    def test_duplicate(self):
+        doc = notebook(code(plot("x"), plot("x.png")))
+        row, = inspect(doc, output_stem="demo")["findings"]
+        self.assertEqual(row["rule"], "duplicate-code-output")
+        self.assertEqual((row["output"], row["other_output"]), (2, 1))
+
+    def test_case(self):
+        doc = notebook(md("", **{"A.svg": {}}), code(plot("a", "image/svg+xml")))
+        row, = inspect(doc, output_stem="a", case_insensitive_output=True)["findings"]
+        self.assertEqual(row["rule"], "markdown-case-overwrite")
+        self.assertEqual(row["cell"], 2)
+
+    def test_formats(self):
+        doc = notebook(code(plot("name.txt", "application/pdf"), plot("a", "text/plain")),
+                       md("", **{"name.txt.pdf": {}, "a.txt": {}}))
+        row, = inspect(doc, output_stem="demo")["findings"]
+        self.assertEqual(row["name"], "name.txt.pdf")
+
+    def test_invalid(self):
+        for item in (None, plot(42), dict(output_type="display_data", data=[])):
+            with self.assertRaises(ValueError):
+                inspect(notebook(code(item)), output_stem="chart")
+
+
 class Tests(unittest.TestCase):
     def test_case_opt_in(self):
         doc = notebook(md("", **{"Graph.svg": {}}), md("", **{"graph.svg": {}}))

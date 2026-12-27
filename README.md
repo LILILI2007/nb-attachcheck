@@ -113,6 +113,33 @@ It assumes valid attachments and standard extraction order. It excludes
 code outputs, custom preprocessors
 and interactions between separate notebooks. It does not compare payloads.
 
+## Check saved plots alongside attachments
+
+```sh
+python attachcheck.py --include-code-outputs analysis.ipynb
+```
+
+This includes the Markdown checks. Combine with `--case-insensitive-output`
+when needed. The scanner reads saved output names without executing code.
+For example, if the first output of the first cell is a PNG, the default
+nbconvert Markdown CLI can write `analysis_0_0.png`. An attachment with
+that name can silently replace the plot in the exported document even
+when the attachment cell comes first. Rename the attachment and update
+its references, or give the plot unique filename metadata.
+
+The model follows nbconvert 7.17.2. It extracts code outputs before
+attachments. For display_data and execute_result it checks PNG, JPEG
+(.jpg), SVG and PDF. It uses the basename of output metadata.filename
+with the extension appended if needed, or the input filename stem with
+zero-based cell and output indices. It assumes default CLI naming and
+valid data. Custom output stems, filters and platform MIME mappings may
+differ. In JSON, output and other_output identify code outputs on either
+side of a finding. Reported cell and output numbers start at 1.
+
+A duplicate-code-output finding identifies a later output and the first
+one with that name. The exporter stops there, so the checker stops modeling
+file writes for that notebook. Reference checks still run.
+
 ## CI and limits
 
 Exit 0 means no detected issues, 1 means findings, and 2 means a usage or
@@ -121,7 +148,7 @@ checked and findings, or an error. Input errors take priority across files.
 Use v4 UTF-8 notebooks up to 32 MiB each.
 
 This checks Markdown image links with the exact attachment: prefix.
-Raw HTML, ordinary links, external files and code outputs are outside scope.
+Raw HTML, ordinary links, external files and code output contents are outside scope.
 It does not validate the full notebook schema.
 Mistune syntax can differ from editor and exporter extensions.
 Use trusted inputs. Run `python -m unittest -v` to test.
