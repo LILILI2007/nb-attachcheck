@@ -26,11 +26,11 @@ python attachcheck.py --json first.ipynb second.ipynb
 To try it without your own data, create a notebook with a broken image:
 
 ```sh
-python -c "import json; from test_attachcheck import notebook, md; print(json.dumps(notebook(md('![](attachment:plot.png)'))))" > example.ipynb
+python -c "import json; from test_attachcheck import notebook, md; json.dump(notebook(md('![](attachment:plot.png)')), open('example.ipynb', 'x', encoding='utf8'))"
 python attachcheck.py example.ipynb
 ```
 
-Use a UTF-8 shell for redirection. Expect exit 1 and
+Use a folder where example.ipynb does not exist. Expect exit 1 and
 `Cell 1 missing 'plot.png' same name in []`.
 
 ## Reading the report
