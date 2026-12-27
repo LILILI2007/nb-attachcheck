@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from attachcheck import inspect
+from attachcheck import html_issue, inspect
 
 
 def md(source, **items):
@@ -59,6 +59,22 @@ class Tests(unittest.TestCase):
         cells = [md("", x={"image/png": "data"}) for _ in range(50)]
         report = inspect(notebook(md("![](attachment:x)"), *cells))
         self.assertEqual(report["findings"][0]["other_cells"], list(range(2, 12)))
+
+    def test_export_choice(self):
+        doc = notebook(md("![](attachment:x)", x={"image/png": "bad", "image/svg+xml": "<svg/>"}))
+        self.assertFalse(inspect(doc)["findings"])
+        self.assertEqual(inspect(doc, True)["findings"][0]["rule"], "raw-svg")
+        self.assertIsNone(html_issue({"image/svg+xml": "PHN2Zy8+"}))
+
+    def test_multiline_image(self):
+        self.assertIsNone(html_issue({"image/png": ["iVBOR\n", "w0KGgo="]}))
+        self.assertIsNone(html_issue({"image/jpeg": "/9j/"}))
+        self.assertEqual(html_issue({"image/png": "/9j/"}), "wrong-signature")
+
+    def test_invalid_payload(self):
+        for value in ("data:image/png;base64,AQ==", ["x", 1], "AA!", 12):
+            self.assertEqual(html_issue({"image/png": value}), "invalid-base64")
+        self.assertEqual(html_issue({"image/jpeg": "  "}), "empty-bundle")
 
     def test_batch(self):
         with tempfile.TemporaryDirectory() as folder:

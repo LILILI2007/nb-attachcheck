@@ -1,5 +1,7 @@
 """Check Markdown image attachments in Jupyter v4 notebooks."""
 import argparse
+import base64
+import binascii
 import json
 from pathlib import Path
 import sys
@@ -18,7 +20,31 @@ def references(tokens):
             yield from references(token["children"])
 
 
-def inspect(doc):
+def html_issue(bundle):
+    """Check the data URL payload selected by nbconvert 7.17.2."""
+    order = ("image/svg+xml", "image/png", "image/jpeg")
+    mime = next((kind for kind in order if kind in bundle), next(iter(bundle)))
+    value = bundle[mime]
+    if isinstance(value, list) and all(isinstance(line, str) for line in value):
+        value = "".join(value)
+    if not isinstance(value, str):
+        return "invalid-base64"
+    compact = value.translate(str.maketrans("", "", " \t\r\n\f"))
+    if mime == "image/svg+xml" and compact.lstrip("\ufeff").startswith("<"):
+        return "raw-svg"
+    try:
+        decoded = base64.b64decode(compact, validate=True)
+    except (ValueError, binascii.Error):
+        return "invalid-base64"
+    if not decoded:
+        return "empty-bundle"
+    signatures = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff"}
+    if mime in signatures and not decoded.startswith(signatures[mime]):
+        return "wrong-signature"
+    return None
+
+
+def inspect(doc, nbconvert_html=False):
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
         raise ValueError("Expected a v4 notebook with a cells array")
     markdown = mistune.create_markdown(renderer="ast", plugins=["table", "strikethrough"])
@@ -50,6 +76,10 @@ def inspect(doc):
                 rule = "encoded-name" if decoded in assets else "missing"
             elif not isinstance(assets[key], dict) or not any(assets[key].values()):
                 rule = "empty-bundle"
+            elif nbconvert_html:
+                rule = html_issue(assets[key])
+                if rule is None:
+                    continue
             else:
                 continue
             result["findings"].append(dict(cell=number, name=key, rule=rule,
@@ -61,6 +91,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("notebooks", nargs="+", type=Path)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--nbconvert-html", action="store_true",
+                        help="check strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
     reports = []
     status = 0
@@ -70,7 +102,7 @@ def main():
                 data = stream.read(32 * 1024 * 1024 + 1)
             if len(data) > 32 * 1024 * 1024:
                 raise ValueError("Notebook exceeds 32 MiB")
-            report = inspect(json.loads(data.decode("utf-8-sig")))
+            report = inspect(json.loads(data.decode("utf-8-sig")), args.nbconvert_html)
         except (ValueError, OSError, RecursionError) as exc:
             report = dict(error=str(exc))
             status = 2
