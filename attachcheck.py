@@ -206,9 +206,53 @@ def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitiv
     return result
 
 
+class ExportImages(HTMLParser):
+    """Inspect static image sources without resolving or disclosing URLs."""
+
+    def __init__(self):
+        super().__init__()
+        self.checked = 0
+        self.document = False
+        self.findings = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "html":
+            self.document = True
+        if tag != "img":
+            return
+        self.checked += 1
+        sources = [(value or "").strip() for key, value in attrs if key == "src"]
+        rules = []
+        if len(sources) > 1:
+            rules.append("duplicate-src")
+        elif not sources or not sources[0]:
+            rules.append("missing-src")
+        elif sources[0][:11].lower() != "data:image/":
+            rules.append("unembedded-src")
+        if any(key == "srcset" and value and value.strip() for key, value in attrs):
+            rules.append("review-srcset")
+        line, offset = self.getpos()
+        for rule in rules:
+            self.findings.append(dict(rule=rule, line=line, column=offset + 1))
+
+
+def inspect_export(text):
+    parser = ExportImages()
+    try:
+        parser.feed(text)
+        parser.close()
+    except AssertionError as error:
+        raise ValueError("Malformed HTML") from error
+    if not parser.document:
+        raise ValueError("Expected an exported document with an html start tag")
+    return dict(checked=parser.checked, findings=parser.findings)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("notebooks", nargs="+", type=Path)
+    parser.add_argument("notebooks", nargs="+", type=Path, metavar="FILE")
+    parser.add_argument("--exported-html", action="store_true",
+                        help="inspect static img sources in exported HTML instead of notebooks")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--nbconvert-markdown", action="store_true",
                         help="flag attachment overwrites during Markdown export")
@@ -219,6 +263,9 @@ def main():
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
+    if args.exported_html and (args.nbconvert_html or args.nbconvert_markdown
+                               or args.case_insensitive_output or args.include_code_outputs):
+        parser.error("--exported-html cannot be combined with notebook checks")
     reports = []
     status = 0
     for path in args.notebooks:
@@ -226,10 +273,14 @@ def main():
             with path.open("rb") as stream:
                 data = stream.read(32 * 1024 * 1024 + 1)
             if len(data) > 32 * 1024 * 1024:
-                raise ValueError("Notebook exceeds 32 MiB")
-            report = inspect(json.loads(data.decode("utf-8-sig")), args.nbconvert_html,
-                             args.nbconvert_markdown, args.case_insensitive_output,
-                             path.stem if args.include_code_outputs else None)
+                raise ValueError("File exceeds 32 MiB")
+            text = data.decode("utf-8-sig")
+            if args.exported_html:
+                report = inspect_export(text)
+            else:
+                report = inspect(json.loads(text), args.nbconvert_html,
+                                 args.nbconvert_markdown, args.case_insensitive_output,
+                                 path.stem if args.include_code_outputs else None)
         except (ValueError, OSError, RecursionError) as exc:
             report = dict(error=str(exc))
             status = 2
@@ -247,6 +298,9 @@ def main():
                 continue
             print("  Checked:", report["checked"])
             for row in report["findings"]:
+                if args.exported_html:
+                    print("  Line", row["line"], "column", row["column"], row["rule"])
+                    continue
                 if row["rule"] == "duplicate-code-output":
                     print("  Cell", row["cell"], "output", row["output"], row["rule"],
                           ascii(row["name"]), "first in cell", row["other_cells"][0],

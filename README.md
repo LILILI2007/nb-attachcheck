@@ -148,7 +148,39 @@ A duplicate-code-output finding identifies a later output and the first
 one with that name. The exporter stops there, so the checker stops modeling
 file writes for that notebook. Reference checks still run.
 
-## CI and limits
+## Check an HTML file before sharing it
+
+A local image can look fine on the author's computer and disappear when
+someone receives only the HTML. Check the actual export separately:
+
+```sh
+jupyter nbconvert --to html --embed-images report.ipynb
+python attachcheck.py --exported-html report.html --json
+```
+
+With nbconvert 7.17.2 we observed Markdown references to filenames with
+spaces or non-ASCII characters remaining as encoded paths after embedding.
+Try a simple filename such as plot-1.png, update the notebook, export
+again and recheck. For intentionally external images, share the required
+assets alongside the HTML or explain any network requirements.
+
+Supply complete UTF-8 documents with an html start tag, up to 32 MiB each.
+This mode works separately from notebook flags. Each report contains file,
+checked (static img count) and findings, or an error. Findings give the
+one-based line and column of the opening tag and a rule, without printing
+image URLs. No referenced file or URL is opened.
+
+* unembedded-src means src lacks a data:image/ prefix, including remote
+  URLs and unresolved attachment references.
+* missing-src and duplicate-src identify absent, blank or repeated sources.
+* review-srcset asks you to inspect any nonempty alternate source list
+  manually, even when all entries may be embedded.
+
+This is a static tag check. It does not verify image bytes or rendering,
+resolve base URLs, or cover picture/source, CSS, SVG links, JavaScript
+and other resources. A clean result cannot guarantee offline rendering.
+
+## CI and limits for notebooks
 
 Exit 0 means no detected issues, 1 means findings, and 2 means a usage or
 input error. JSON contains a list of per-file reports with markdown_cells,

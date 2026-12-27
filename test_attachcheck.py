@@ -218,3 +218,41 @@ class Tests(unittest.TestCase):
             self.assertEqual(json.loads(proc.stdout)[1]["checked"], 1)
             self.assertNotIn(b"hidden", proc.stdout)
             self.assertEqual(subprocess.run(cmd + [str(path)], capture_output=True).returncode, 1)
+
+
+class ExportTests(unittest.TestCase):
+    def scan(self, body):
+        from attachcheck import inspect_export
+        return inspect_export("<html>\n" + body + "</html>")
+
+    def test_position(self):
+        result = self.scan('  <IMG src="x%20y.png">\n<img src="DATA:image/png;base64,AA==">')
+        self.assertEqual(result, dict(checked=2, findings=[
+            dict(line=2, column=3, rule="unembedded-src")]))
+
+    def test_not_tags(self):
+        result = self.scan('<!-- <img> --><script>"<img>"</script>&lt;img&gt;')
+        self.assertEqual(result, dict(checked=0, findings=[]))
+
+    def test_sources(self):
+        body = ('<base href="https://example.org"><img src><img src="a" src="b">'
+                '<img src="data:image/png,abc" srcset="side.png 2x">'
+                '<img src="attachment:test"><img src="data:text/html,abc">')
+        self.assertEqual([f["rule"] for f in self.scan(body)["findings"]],
+                         ["missing-src", "duplicate-src", "review-srcset",
+                          "unembedded-src", "unembedded-src"])
+
+    def test_export_cli(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.html"
+            cmd = [sys.executable, str(Path(__file__).with_name("attachcheck.py")),
+                   "--exported-html", str(path)]
+            for content, status in [('{}', 2), ('<html></html>', 0),
+                                    ('<html><img src="https://example.org/hidden"></html>', 1)]:
+                path.write_text(content, encoding="utf-8-sig")
+                for flags in [[], ["--json"]]:
+                    proc = subprocess.run(cmd + flags, capture_output=True)
+                    self.assertEqual(proc.returncode, status, proc.stderr)
+                    self.assertNotIn(b"hidden", proc.stdout + proc.stderr)
+            proc = subprocess.run(cmd + ["--nbconvert-html"], capture_output=True)
+            self.assertEqual(proc.returncode, 2)
