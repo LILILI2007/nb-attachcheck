@@ -1,0 +1,73 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from attachcheck import inspect
+
+
+def md(source, **items):
+    return dict(cell_type="markdown", source=source, attachments=items, metadata={})
+
+
+def notebook(*cells):
+    return dict(nbformat=4, nbformat_minor=4, metadata={}, cells=list(cells))
+
+
+class Tests(unittest.TestCase):
+    def test_scope(self):
+        report = inspect(notebook(md("![a](attachment:a) ![b](attachment:b)"), md("", a={"image/png": "abc"})))
+        self.assertEqual(report["findings"], [
+            dict(cell=1, name="a", rule="missing", other_cells=[2]),
+            dict(cell=1, name="b", rule="missing", other_cells=[])])
+
+    def test_code(self):
+        literal = "![a](attachment:a)"
+        report = inspect(notebook(md(f"\x60{literal}\x60\n\n~~~\n{literal}\n~~~"),
+                                  dict(cell_type="code", source=literal)))
+        self.assertEqual(report["checked"], 0)
+
+    def test_reference(self):
+        report = inspect(notebook(md(["![first][id] ![again][id]\n", "\n[id]: attachment:foo"])))
+        self.assertEqual(report["checked"], 1)
+        self.assertEqual(report["findings"][0]["name"], "foo")
+
+    def test_table(self):
+        report = inspect(notebook(md("a|b\n---|---\nx|![fig](attachment:pic)")))
+        self.assertEqual(report["checked"], 1)
+
+    def test_encoded(self):
+        report = inspect(notebook(md("![a](<attachment:a b>)", **{"a b": {"image/png": "x"}})))
+        self.assertEqual(report["findings"][0]["rule"], "encoded-name")
+
+    def test_present(self):
+        report = inspect(notebook(md("![fig](attachment:a) ![external](other)", a={"image/png": "x"})))
+        self.assertEqual(report, dict(markdown_cells=1, checked=1, findings=[]))
+
+    def test_empty(self):
+        self.assertEqual(inspect(notebook(md("![](attachment:a)", a={})))["findings"][0]["rule"],
+                         "empty-bundle")
+
+    def test_invalid(self):
+        for doc in ({}, notebook(md([1])), notebook(None), notebook(md(None))):
+            with self.assertRaises(ValueError):
+                inspect(doc)
+
+    def test_common_name(self):
+        cells = [md("", x={"image/png": "data"}) for _ in range(50)]
+        report = inspect(notebook(md("![](attachment:x)"), *cells))
+        self.assertEqual(report["findings"][0]["other_cells"], list(range(2, 12)))
+
+    def test_batch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.ipynb"
+            path.write_text(json.dumps(notebook(md("![](attachment:x)", a={"image/png": "hidden"}))),
+                            encoding="utf-8-sig")
+            cmd = [sys.executable, str(Path(__file__).with_name("attachcheck.py")), "--json"]
+            proc = subprocess.run(cmd + [folder, str(path)], capture_output=True)
+            self.assertEqual(proc.returncode, 2)
+            self.assertEqual(json.loads(proc.stdout)[1]["checked"], 1)
+            self.assertNotIn(b"hidden", proc.stdout)
+            self.assertEqual(subprocess.run(cmd + [str(path)], capture_output=True).returncode, 1)
