@@ -249,12 +249,28 @@ class ExportImages(HTMLParser):
         super().__init__()
         self.checked = 0
         self.document = False
+        self.picture_depth = 0
         self.findings = []
+
+    def handle_endtag(self, tag):
+        if tag == "picture" and self.picture_depth:
+            self.picture_depth -= 1
+
+    def report(self, rule):
+        line, offset = self.getpos()
+        self.findings.append(dict(rule=rule, line=line, column=offset + 1))
 
     def handle_starttag(self, tag, attrs):
         if tag == "html":
             self.document = True
-        if tag != "img":
+        if tag == "picture":
+            self.picture_depth += 1
+        if tag != "img" and not (tag == "source" and self.picture_depth):
+            return
+        alternate = any(key == "srcset" and value and value.strip() for key, value in attrs)
+        if tag == "source":
+            if alternate:
+                self.report("review-srcset")
             return
         self.checked += 1
         sources = [(value or "").strip() for key, value in attrs if key == "src"]
@@ -265,11 +281,10 @@ class ExportImages(HTMLParser):
             rules.append("missing-src")
         elif sources[0][:11].lower() != "data:image/":
             rules.append("unembedded-src")
-        if any(key == "srcset" and value and value.strip() for key, value in attrs):
+        if alternate:
             rules.append("review-srcset")
-        line, offset = self.getpos()
         for rule in rules:
-            self.findings.append(dict(rule=rule, line=line, column=offset + 1))
+            self.report(rule)
 
 
 def inspect_export(text):

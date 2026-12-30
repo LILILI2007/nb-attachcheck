@@ -187,12 +187,20 @@ image URLs. No referenced file or URL is opened.
 * unembedded-src means src lacks a data:image/ prefix, including remote
   URLs and unresolved attachment references.
 * missing-src and duplicate-src identify absent, blank or repeated sources.
-* review-srcset asks you to inspect any nonempty alternate source list
-  manually, even when all entries may be embedded.
+* review-srcset flags a nonempty source list on an `img` or a `source`
+  inside `picture`. Inspect the candidates manually, even if some or all
+  are embedded. Only `img` tags contribute to the checked count.
+
+For example, nbconvert 7.17.2 with image embedding enabled preserved a
+`<source srcset="missing.png 1x">` inside a picture. In a Chrome test,
+the missing file prevented the image from displaying despite an embedded
+`img` fallback. For a standalone report, embed all candidates or remove
+unneeded alternatives and export again.
 
 This is a static tag check. It does not verify image bytes or rendering,
-resolve base URLs, or cover picture/source, CSS, SVG links, JavaScript
+resolve base URLs, evaluate media conditions, or cover CSS, SVG links, JavaScript
 and other resources. A clean result cannot guarantee offline rendering.
+Malformed or unclosed picture tags can affect which sources get flagged.
 
 ## CI and limits for notebooks
 

@@ -242,6 +242,26 @@ class ExportTests(unittest.TestCase):
                          ["missing-src", "duplicate-src", "review-srcset",
                           "unembedded-src", "unembedded-src"])
 
+    def test_picture_alternates(self):
+        result = self.scan('<PICTURE>\n  <SOURCE SRCSET="private.png 1x"/>'
+                           '\n<source srcset="data:image/png,abc 2x">'
+                           '<img src="data:image/png,abc"></PICTURE>')
+        self.assertEqual(result, dict(checked=1, findings=[
+            dict(rule="review-srcset", line=3, column=3),
+            dict(rule="review-srcset", line=4, column=1)]))
+
+    def test_source_scope(self):
+        result = self.scan('<picture><source srcset=" "><source srcset></picture>'
+                           '<video><source srcset="movie"></video>'
+                           '<audio><source src="sound"></audio>'
+                           '<picture/><source srcset="orphan">')
+        self.assertEqual(result, dict(checked=0, findings=[]))
+
+    def test_unclosed_picture_and_repeated_srcset(self):
+        result = self.scan('</picture><picture><source srcset srcset="a" srcset="b">')
+        self.assertEqual(result["findings"], [
+            dict(rule="review-srcset", line=2, column=20)])
+
     def test_export_cli(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "sample.html"
