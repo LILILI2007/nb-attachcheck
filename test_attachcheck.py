@@ -52,6 +52,36 @@ class WidgetTests(unittest.TestCase):
         for doc in (self.example(), self.save(self.example(), dict(state={}))):
             self.assertEqual(self.run_doc(doc, 1, "--json")["findings"], expected)
 
+    def test_nested_dependencies(self):
+        models = {
+            "PRIVATE": dict(state={"children": ["IPY_MODEL_B", "IPY_MODEL_B"]}),
+            "B": dict(state={"nested": [{"style": "IPY_MODEL_PRIVATE_missing"}],
+                             "other": "IPY_MODEL_X", "parent": "IPY_MODEL_PRIVATE"}),
+            "unrelated": dict(state={"unused": "IPY_MODEL_unused"}),
+        }
+        doc = self.save(self.example(), dict(state=models))
+        self.run_doc(doc, 0)
+        args = ["--widget-dependencies"]
+        self.assertIn(b"depth 2 count 2", self.run_doc(doc, 1, *args))
+        result = self.run_doc(doc, 1, *args, "--json")
+        self.assertEqual(result["findings"], [dict(rule="missing-widget-dependency",
+                                                   depth=2, count=2, cell=2, output=2)])
+        models["X"] = {}
+        models["PRIVATE_missing"] = dict(state={})
+        self.assertIn(b"invalid-widget-dependency", self.run_doc(doc, 1, *args))
+        models["X"] = dict(state={})
+        self.run_doc(doc, 0, *args)
+
+    def test_dependency_depth(self):
+        models = {str(i): dict(state={"next": "IPY_MODEL_" + str(i+1)}) for i in range(1600)}
+        doc = self.save(self.example("0"), dict(state=models))
+        result = self.run_doc(doc, 1, "--widget-dependencies", "--json")
+        self.assertEqual(result["findings"][0]["depth"], 1600)
+        doc["cells"].append(self.example("1599")["cells"][1])
+        result = self.run_doc(doc, 1, "--widget-dependencies", "--json")
+        self.assertEqual(result["findings"], [dict(rule="missing-widget-dependency",
+                                                   depth=1, count=1, cell=3, output=2)])
+
     def test_invalid_metadata(self):
         self.assertIn(b"invalid-widget-state", self.run_doc(self.save(notebook(), {}), 1))
         result = self.run_doc(self.save(self.example([]), dict(state=[])), 1, "--json")

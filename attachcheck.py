@@ -303,13 +303,50 @@ WIDGET_STATE = "application/vnd.jupyter.widget-state+json"
 WIDGET_VIEW = "application/vnd.jupyter.widget-view+json"
 
 
-def widget_views(doc):
+def model_references(value):
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, dict):
+            stack.extend(reversed(item.values()))
+        elif isinstance(item, list):
+            stack.extend(reversed(item))
+        elif isinstance(item, str) and item.startswith("IPY_MODEL_"):
+            yield item[len("IPY_MODEL_"):]
+
+
+def dependency_findings(state, roots):
+    """Follow each reachable ID once, keeping the nearest view as a witness."""
+    seen = set(roots)
+    queue = [(model, cell, output, 0) for model, (cell, output) in roots.items()]
+    counts = {}
+    for model, cell, output, depth in queue:
+        for child in model_references(state[model]["state"]):
+            if child in seen:
+                continue
+            seen.add(child)
+            entry = state.get(child)
+            if child not in state:
+                rule = "missing-widget-dependency"
+            elif not isinstance(entry, dict) or not isinstance(entry.get("state"), dict):
+                rule = "invalid-widget-dependency"
+            else:
+                queue.append((child, cell, output, depth + 1))
+                continue
+            key = cell, output, depth + 1, rule
+            counts[key] = counts.get(key, 0) + 1
+    return [dict(cell=c, output=o, depth=d, rule=r, count=n)
+            for (c, o, d, r), n in counts.items()]
+
+
+def widget_views(doc, dependencies=False):
     """Audit persisted widget views without executing any notebook code."""
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
         raise ValueError("Expected a v4 notebook with a cells array")
     metadata = doc.get("metadata", {})
     if not isinstance(metadata, dict):
         raise ValueError("Invalid notebook metadata")
+    roots = {}
     widgets = metadata.get("widgets")
     bundle = widgets.get(WIDGET_STATE) if isinstance(widgets, dict) else None
     state = bundle.get("state") if isinstance(bundle, dict) else None
@@ -341,8 +378,12 @@ def widget_views(doc):
             elif not isinstance(state[model], dict) or not isinstance(state[model].get("state"), dict):
                 rule = "invalid-widget-model"
             else:
+                if dependencies:
+                    roots.setdefault(model, (cell_no, number))
                 continue
             findings.append(dict(rule=rule, cell=cell_no, output=number))
+    if roots:
+        findings.extend(dependency_findings(state, roots))
     return dict(checked=checked, findings=findings)
 
 
@@ -352,6 +393,8 @@ def main():
     parser.add_argument("--exported-html", action="store_true",
                         help="inspect static img sources in exported HTML instead of notebooks")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--widget-dependencies", action="store_true",
+                        help="follow saved IPY_MODEL_ references (implies --widget-views)")
     parser.add_argument("--widget-views", action="store_true",
                         help="check saved widget views and notebook state only")
     parser.add_argument("--nbconvert-markdown", action="store_true",
@@ -363,6 +406,8 @@ def main():
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
+    if args.widget_dependencies:
+        args.widget_views = True
     if args.exported_html and args.widget_views:
         parser.error("Choose either --exported-html or --widget-views")
     if (args.exported_html or args.widget_views) and (args.nbconvert_html or args.nbconvert_markdown
@@ -380,7 +425,7 @@ def main():
             if args.exported_html:
                 report = inspect_export(text)
             elif args.widget_views:
-                report = widget_views(json.loads(text))
+                report = widget_views(json.loads(text), args.widget_dependencies)
             else:
                 report = inspect(json.loads(text), args.nbconvert_html,
                                  args.nbconvert_markdown, args.case_insensitive_output,
@@ -403,7 +448,10 @@ def main():
             print("  Checked:", report["checked"])
             for row in report["findings"]:
                 if args.widget_views:
-                    if "cell" in row:
+                    if "depth" in row:
+                        print("  Cell", row["cell"], "output", row["output"], row["rule"],
+                              "depth", row["depth"], "count", row["count"])
+                    elif "cell" in row:
                         print("  Cell", row["cell"], "output", row["output"], row["rule"])
                     else:
                         print("  Notebook", row["rule"])

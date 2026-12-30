@@ -192,8 +192,32 @@ state key stopped export. For trusted notebooks, regenerate outputs
 and save widget state in the same session, then check the saved file
 again. Review persisted values for sensitive data before sharing.
 
-Zero views is allowed. The check covers direct model references only.
-It cannot confirm nested dependencies, JavaScript module availability,
+Zero views is allowed. By default this covers direct models only.
+
+### Check child widgets, layouts and styles
+
+```sh
+python attachcheck.py --widget-dependencies --json report.ipynb
+```
+
+This includes the view check and follows `IPY_MODEL_` strings in saved
+state values, including nested lists and objects. For example, a VBox
+containing a slider may have its own model saved while the slider's
+style is absent. The HTML can still contain a widget view script.
+
+* `missing-widget-dependency` means a referenced ID is absent.
+* `invalid-widget-dependency` means it has no usable state mapping.
+
+Each distinct broken dependency is counted once per notebook. The
+report groups counts by rule, depth and one nearest view (first in
+document order for ties). Depth 1 means a direct dependency of the
+displayed model. Unreachable entries are ignored. Cycles are allowed.
+Regenerate and save the connected widgets together. For programmatic
+embedding, inspect `ipywidgets.embed.dependency_state([widget])`.
+
+Literal text beginning with `IPY_MODEL_` can cause false positives.
+Custom serializers may use other conventions. Neither mode confirms
+JavaScript module availability,
 frontend rendering, protocol compatibility or interactive behavior.
 
 ## Check an HTML file before sharing it
