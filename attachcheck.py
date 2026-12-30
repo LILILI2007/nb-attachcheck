@@ -178,6 +178,30 @@ def markdown_collisions(cells, case_insensitive=False, output_stem=None):
                 yield overwrite("markdown-case-overwrite", entry, winner, spelling)
 
 
+def cell_ids(doc):
+    if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
+        raise ValueError("Expected a v4 notebook with a cells array")
+    minor = doc.get("nbformat_minor")
+    if type(minor) is not int or minor < 0:
+        raise ValueError("Expected a nonnegative nbformat_minor integer")
+    first = {}
+    findings = []
+    for number, cell in enumerate(doc["cells"], 1):
+        if not isinstance(cell, dict):
+            raise ValueError(f"Invalid cell {number}")
+        key = cell.get("id")
+        if "id" not in cell:
+            if minor >= 5:
+                findings.append(dict(cell=number, rule="missing-cell-id"))
+        elif not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", key):
+            findings.append(dict(cell=number, rule="invalid-cell-id"))
+        elif key in first:
+            findings.append(dict(cell=number, rule="duplicate-cell-id", first_cell=first[key]))
+        else:
+            first[key] = number
+    return dict(checked=len(doc["cells"]), findings=findings)
+
+
 def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitive_output=False,
             output_stem=None):
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
@@ -467,6 +491,8 @@ def widget_views(doc, dependencies=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("notebooks", nargs="+", type=Path, metavar="FILE")
+    parser.add_argument("--cell-ids", action="store_true",
+                        help="check original notebook cell IDs before automatic repair")
     parser.add_argument("--exported-html", action="store_true",
                         help="inspect static img sources in exported HTML instead of notebooks")
     parser.add_argument("--fragments", action="store_true",
@@ -487,6 +513,10 @@ def main():
     parser.add_argument("--static-assets", action="store_true",
                         help="also check script, stylesheet and iframe references in --exported-html")
     args = parser.parse_args()
+    if args.cell_ids and (args.exported_html or args.widget_views or args.widget_dependencies
+                          or args.nbconvert_html or args.nbconvert_markdown
+                          or args.case_insensitive_output or args.include_code_outputs):
+        parser.error("Use --cell-ids separately from other checks")
     if args.static_assets and not args.exported_html:
         parser.error("--static-assets requires --exported-html")
     if args.fragments and not args.exported_html:
@@ -507,7 +537,9 @@ def main():
             if len(data) > 32 * 1024 * 1024:
                 raise ValueError("File exceeds 32 MiB")
             text = data.decode("utf-8-sig")
-            if args.exported_html:
+            if args.cell_ids:
+                report = cell_ids(json.loads(text))
+            elif args.exported_html:
                 report = inspect_export(text, args.fragments, args.static_assets)
             elif args.widget_views:
                 report = widget_views(json.loads(text), args.widget_dependencies)
@@ -534,6 +566,10 @@ def main():
             if "assets_checked" in report:
                 print("  Script, stylesheet and iframe references:", report["assets_checked"])
             for row in report["findings"]:
+                if args.cell_ids:
+                    detail = f" first in cell {row['first_cell']}" if "first_cell" in row else ""
+                    print("  Cell", row["cell"], row["rule"] + detail)
+                    continue
                 if args.widget_views:
                     if "depth" in row:
                         print("  Cell", row["cell"], "output", row["output"], row["rule"],

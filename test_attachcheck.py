@@ -5,7 +5,32 @@ import sys
 import tempfile
 import unittest
 
-from attachcheck import html_issue, inspect, inspect_export
+from attachcheck import cell_ids, html_issue, inspect, inspect_export
+
+
+class CellIDs(unittest.TestCase):
+    def test_mixed(self):
+        cells = [{"id": "X_1"}, {}, {"id": "x_1"}, {"id": "X_1"}, {"id": "X_1"}]
+        self.assertEqual(cell_ids(dict(nbformat=4, nbformat_minor=5, cells=cells)),
+                         dict(checked=5, findings=[
+                             dict(cell=2, rule="missing-cell-id"),
+                             dict(cell=4, rule="duplicate-cell-id", first_cell=1),
+                             dict(cell=5, rule="duplicate-cell-id", first_cell=1)]))
+
+    def test_legacy(self):
+        cells = [{}, {"id": "-" * 64}]
+        self.assertEqual(cell_ids(dict(nbformat=4, nbformat_minor=4, cells=cells)),
+                         dict(checked=2, findings=[]))
+
+    def test_invalid(self):
+        cells = [{"id": v} for v in ("", [], None, "x\n", "é", "a.b", "a" * 65)]
+        result = cell_ids(dict(nbformat=4, nbformat_minor=5, cells=cells))
+        self.assertEqual([x["rule"] for x in result["findings"]], ["invalid-cell-id"] * 7)
+
+    def test_structure(self):
+        for minor in (None, -1, True, "5"):
+            with self.assertRaises(ValueError):
+                cell_ids(dict(nbformat=4, nbformat_minor=minor, cells=[]))
 
 
 class StaticAssets(unittest.TestCase):

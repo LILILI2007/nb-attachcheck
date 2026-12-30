@@ -323,10 +323,37 @@ over named anchors at each step. Empty fragments and top are accepted.
 No external links are visited. This static check does not follow paths,
 interpret scripts, distinguish inert templates or validate PDF navigation.
 
+## Check cell IDs before loading or converting a notebook
+
+Copying a cell can duplicate its identifier
+([VS Code #143396](https://github.com/microsoft/vscode/issues/143396)).
+In our test nbformat 5.11.1 warned and repaired missing and duplicate IDs
+in memory during reads. To locate the original cells before repair, run
+this separate check on the saved notebook.
+
+~~~sh
+python attachcheck.py --cell-ids --json analysis.ipynb
+~~~
+
+The checked count covers every cell, starting at cell 1. The report
+omits ID values. The tool leaves the notebook unchanged.
+
+* missing-cell-id means an ID is absent in notebook format 4.5 or later
+  within v4. Older v4 notebooks can omit IDs.
+* invalid-cell-id means a present ID is not a string of 1 to 64 ASCII
+  letters, digits, hyphens or underscores.
+* duplicate-cell-id gives the later cell and first_cell for each repeat
+  of a valid ID. Comparisons are case sensitive.
+
+Back up the notebook and keep existing unique IDs. Assign a fresh ID to
+each copied cell that reused an ID, then rerun the check and review the
+diff. The check requires an integer nbformat_minor of zero or greater.
+Use it separately from attachment, widget and exported HTML checks.
+
 ## CI and limits for notebooks
 
 Exit 0 means no detected issues, 1 means findings, and 2 means a usage or
-input error. JSON contains a list of per-file reports with markdown_cells,
+input error. Default JSON contains a list of per-file reports with markdown_cells,
 checked and findings, or an error. Input errors take priority across files.
 Use v4 UTF-8 notebooks up to 32 MiB each.
 
