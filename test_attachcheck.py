@@ -16,6 +16,55 @@ def notebook(*cells):
     return dict(nbformat=4, nbformat_minor=4, metadata={}, cells=list(cells))
 
 
+class WidgetTests(unittest.TestCase):
+    def run_doc(self, doc, code, *flags):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "widget.ipynb"
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            tool = Path(__file__).with_name("attachcheck.py")
+            result = subprocess.run([sys.executable, "-I", tool, "--widget-views", path, *flags],
+                                    capture_output=True)
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertNotIn(b"PRIVATE", result.stdout + result.stderr)
+            if "--json" in flags:
+                return json.loads(result.stdout)[0]
+            return result.stdout
+
+    def example(self, model="PRIVATE"):
+        data = {"application/vnd.jupyter.widget-view+json": {"model_id": model},
+                "text/plain": "PRIVATE"}
+        return notebook(md(""), dict(cell_type="code", outputs=[
+            dict(output_type="stream", text="PRIVATE"),
+            dict(output_type="display_data", data=data)]))
+
+    def save(self, doc, obj):
+        doc["metadata"]["widgets"] = {"application/vnd.jupyter.widget-state+json": obj}
+        return doc
+
+    def test_model(self):
+        good = self.save(self.example(), dict(state={"PRIVATE": dict(state={})}))
+        self.assertEqual(self.run_doc(good, 0, "--json")["checked"], 1)
+        self.assertIn(b"invalid-widget-model", self.run_doc(
+            self.save(self.example(), dict(state={"PRIVATE": None})), 1))
+
+    def test_missing(self):
+        expected = [dict(cell=2, output=2, rule="missing-widget-model")]
+        for doc in (self.example(), self.save(self.example(), dict(state={}))):
+            self.assertEqual(self.run_doc(doc, 1, "--json")["findings"], expected)
+
+    def test_invalid_metadata(self):
+        self.assertIn(b"invalid-widget-state", self.run_doc(self.save(notebook(), {}), 1))
+        result = self.run_doc(self.save(self.example([]), dict(state=[])), 1, "--json")
+        self.assertEqual([r["rule"] for r in result["findings"]],
+                         ["invalid-widget-state", "invalid-widget-view"])
+
+    def test_inputs(self):
+        self.run_doc(notebook(dict(cell_type="code", outputs=[None])), 2)
+        self.run_doc(self.example(), 2, "--exported-html")
+        self.run_doc(self.example(), 2, "--nbconvert-html")
+        self.assertEqual(self.run_doc(notebook(), 0, "--json")["checked"], 0)
+
+
 def plot(filename="", mime="image/png"):
     return dict(output_type="display_data", data={mime: "payload"},
                 metadata={"filename": filename})

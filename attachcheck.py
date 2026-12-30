@@ -299,12 +299,61 @@ def inspect_export(text):
     return dict(checked=parser.checked, findings=parser.findings)
 
 
+WIDGET_STATE = "application/vnd.jupyter.widget-state+json"
+WIDGET_VIEW = "application/vnd.jupyter.widget-view+json"
+
+
+def widget_views(doc):
+    """Audit persisted widget views without executing any notebook code."""
+    if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
+        raise ValueError("Expected a v4 notebook with a cells array")
+    metadata = doc.get("metadata", {})
+    if not isinstance(metadata, dict):
+        raise ValueError("Invalid notebook metadata")
+    widgets = metadata.get("widgets")
+    bundle = widgets.get(WIDGET_STATE) if isinstance(widgets, dict) else None
+    state = bundle.get("state") if isinstance(bundle, dict) else None
+    findings = []
+    if widgets is not None and not isinstance(state, dict):
+        findings.append(dict(rule="invalid-widget-state"))
+    checked = 0
+    for cell_no, cell in enumerate(doc["cells"], 1):
+        if not isinstance(cell, dict) or cell.get("cell_type") not in ("code", "markdown", "raw"):
+            raise ValueError(f"Invalid cell {cell_no}")
+        if cell["cell_type"] != "code":
+            continue
+        outputs = cell.get("outputs")
+        if not isinstance(outputs, list):
+            raise ValueError(f"Invalid outputs in cell {cell_no}")
+        for number, output in enumerate(outputs, 1):
+            if not isinstance(output, dict) or not isinstance(output.get("data", {}), dict):
+                raise ValueError(f"Invalid output {number} in cell {cell_no}")
+            data = output.get("data", {})
+            if WIDGET_VIEW not in data:
+                continue
+            checked += 1
+            view = data[WIDGET_VIEW]
+            model = view.get("model_id") if isinstance(view, dict) else None
+            if not isinstance(model, str) or not model.strip():
+                rule = "invalid-widget-view"
+            elif not isinstance(state, dict) or model not in state:
+                rule = "missing-widget-model"
+            elif not isinstance(state[model], dict) or not isinstance(state[model].get("state"), dict):
+                rule = "invalid-widget-model"
+            else:
+                continue
+            findings.append(dict(rule=rule, cell=cell_no, output=number))
+    return dict(checked=checked, findings=findings)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("notebooks", nargs="+", type=Path, metavar="FILE")
     parser.add_argument("--exported-html", action="store_true",
                         help="inspect static img sources in exported HTML instead of notebooks")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--widget-views", action="store_true",
+                        help="check saved widget views and notebook state only")
     parser.add_argument("--nbconvert-markdown", action="store_true",
                         help="flag attachment overwrites during Markdown export")
     parser.add_argument("--case-insensitive-output", action="store_true",
@@ -314,9 +363,11 @@ def main():
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
-    if args.exported_html and (args.nbconvert_html or args.nbconvert_markdown
-                               or args.case_insensitive_output or args.include_code_outputs):
-        parser.error("--exported-html cannot be combined with notebook checks")
+    if args.exported_html and args.widget_views:
+        parser.error("Choose either --exported-html or --widget-views")
+    if (args.exported_html or args.widget_views) and (args.nbconvert_html or args.nbconvert_markdown
+                                                      or args.case_insensitive_output or args.include_code_outputs):
+        parser.error("Use --exported-html or --widget-views separately from attachment checks")
     reports = []
     status = 0
     for path in args.notebooks:
@@ -328,6 +379,8 @@ def main():
             text = data.decode("utf-8-sig")
             if args.exported_html:
                 report = inspect_export(text)
+            elif args.widget_views:
+                report = widget_views(json.loads(text))
             else:
                 report = inspect(json.loads(text), args.nbconvert_html,
                                  args.nbconvert_markdown, args.case_insensitive_output,
@@ -349,6 +402,12 @@ def main():
                 continue
             print("  Checked:", report["checked"])
             for row in report["findings"]:
+                if args.widget_views:
+                    if "cell" in row:
+                        print("  Cell", row["cell"], "output", row["output"], row["rule"])
+                    else:
+                        print("  Notebook", row["rule"])
+                    continue
                 if args.exported_html:
                     print("  Line", row["line"], "column", row["column"], row["rule"])
                     continue

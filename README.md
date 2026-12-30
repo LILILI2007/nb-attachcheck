@@ -162,6 +162,40 @@ A duplicate-code-output finding identifies a later output and the first
 one with that name. The exporter stops there, so the checker stops modeling
 file writes for that notebook. Reference checks still run.
 
+## Check saved widget views before HTML export
+
+If a widget disappears or export fails with
+[`KeyError: 'state'`](https://github.com/jupyter/nbconvert/issues/1811),
+inspect the saved notebook without executing its cells.
+
+```sh
+python attachcheck.py --widget-views report.ipynb
+python attachcheck.py --widget-views --json first.ipynb second.ipynb
+```
+
+This separate mode counts widget views in code outputs. It reports
+the input filename and one-based cell and output numbers where relevant.
+It does not print model IDs, widget values or code. Run attachment
+and exported HTML checks separately.
+
+* `invalid-widget-state` means the notebook has non-null widgets
+  metadata without a usable widget-state bundle and state mapping.
+* `invalid-widget-view` means an output lacks a usable model ID
+  in its widget-view bundle.
+* `missing-widget-model` means no saved state entry matches that ID.
+* `invalid-widget-model` means the entry lacks a model state mapping.
+
+With ipywidgets 8.1.7 and nbconvert 7.17.1, a saved slider with a
+matching model produced an HTML widget view. With absent metadata
+or an empty model table the view was omitted. A bundle missing its
+state key stopped export. For trusted notebooks, regenerate outputs
+and save widget state in the same session, then check the saved file
+again. Review persisted values for sensitive data before sharing.
+
+Zero views is allowed. The check covers direct model references only.
+It cannot confirm nested dependencies, JavaScript module availability,
+frontend rendering, protocol compatibility or interactive behavior.
+
 ## Check an HTML file before sharing it
 
 A local image can look fine on the author's computer and disappear when
@@ -212,8 +246,8 @@ Use v4 UTF-8 notebooks up to 32 MiB each.
 This checks Markdown image links with the exact attachment: prefix.
 Only --nbconvert-html checks raw HTML img src in Markdown tokens.
 It skips Markdown code spans and fences. This is not a browser parser.
-Other HTML attributes, ordinary links, external files and code output
-contents are outside scope.
+Other HTML attributes, ordinary links and external files are outside
+scope. Code outputs are checked only by the relevant optional modes.
 It does not validate the full notebook schema.
 Mistune syntax can differ from editor and exporter extensions.
 Use trusted inputs. Run `python -m unittest -v` to test.
