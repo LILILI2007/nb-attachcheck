@@ -260,6 +260,34 @@ resolve base URLs, evaluate media conditions, or cover CSS, SVG links, JavaScrip
 and other resources. A clean result cannot guarantee offline rendering.
 Malformed or unclosed picture tags can affect which sources get flagged.
 
+### Check the exported table of contents
+
+GitHub heading links can differ from nbconvert's generated IDs
+([nbconvert #1893](https://github.com/jupyter/nbconvert/issues/1893)).
+With nbconvert 7.17.2, the heading `# 1. Section` generated `id="1.-Section"`.
+A link to `#1-section` missed it. Two identical headings also produced
+duplicate IDs, so both permalink buttons pointed at the same target.
+
+```sh
+python attachcheck.py --exported-html --fragments --json report.html
+```
+
+This adds `fragments_checked` to the image report. It checks fragment-only
+hrefs on a and area tags, including generated permalinks. A finding points
+to the link, without printing the URL or heading.
+
+* `missing-fragment` means there is no matching ID or legacy named anchor.
+  Use the exact exported ID, including punctuation and case.
+* `ambiguous-fragment` reports the target count and first two target lines.
+  Give repeated headings distinct names and regenerate the document.
+* `review-fragment` requests a manual check for a base href or a fragment
+  directive such as a text highlight. It also causes exit 1.
+
+The lookup tries literal then UTF-8 percent-decoded text, preferring IDs
+over named anchors at each step. Empty fragments and top are accepted.
+No external links are visited. This static check does not follow paths,
+interpret scripts, distinguish inert templates or validate PDF navigation.
+
 ## CI and limits for notebooks
 
 Exit 0 means no detected issues, 1 means findings, and 2 means a usage or

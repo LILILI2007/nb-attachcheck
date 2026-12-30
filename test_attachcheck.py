@@ -299,6 +299,41 @@ class Tests(unittest.TestCase):
             self.assertEqual(subprocess.run(cmd + [str(path)], capture_output=True).returncode, 1)
 
 
+class FragmentTests(unittest.TestCase):
+    def check(self, body):
+        from attachcheck import inspect_export
+        return inspect_export("<html>" + body + "</html>", fragments=True)
+
+    def test_forward(self):
+        report = self.check('<a href="#"></a><area href="#TOP"><a href="#%C3%A9"></a>'
+                            '<a href="#a+b"></a><a href="#a&amp;b"></a><a href="x#y"></a>'
+                            '<h2 id="é"></h2><a name="a+b"></a><p id="a&amp;b"></p>')
+        self.assertEqual(report["fragments_checked"], 5)
+        self.assertEqual(report["findings"], [])
+
+    def test_duplicate(self):
+        report = self.check('<a href="#PRIVATE">go</a>\n<div id="PRIVATE"></div>\n<p id="PRIVATE"></p>')
+        self.assertNotIn("PRIVATE", str(report))
+        row, = report["findings"]
+        self.assertEqual(row, dict(rule="ambiguous-fragment", line=1, column=7,
+                                   target_count=2, target_lines=[2, 3]))
+
+    def test_case_and_precedence(self):
+        report = self.check('<a href="#a"></a><p id="A"></p><a href="#%41"></a>'
+                            '<i id="A"></i><a name="%41"></a><img>')
+        self.assertEqual([r["rule"] for r in report["findings"]], ["missing-src", "missing-fragment"])
+
+    def test_review(self):
+        for body in ['<base href="/"><a href="#top">', '<a href="#:~:text=PRIVATE">']:
+            self.assertEqual(self.check(body)["findings"][0]["rule"], "review-fragment")
+
+    def test_requires_html(self):
+        tool = Path(__file__).with_name("attachcheck.py")
+        p = subprocess.run([sys.executable, str(tool), "--fragments", "x"], capture_output=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn(b"requires --exported-html", p.stderr)
+
+
 class ExportTests(unittest.TestCase):
     def scan(self, body):
         from attachcheck import inspect_export

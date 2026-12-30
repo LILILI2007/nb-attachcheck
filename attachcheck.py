@@ -242,11 +242,53 @@ def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitiv
     return result
 
 
+class FragmentIndex:
+    """Resolve local links after collecting forward targets, without opening URLs."""
+
+    def __init__(self):
+        self.ids = {}
+        self.names = {}
+        self.links = []
+        self.base = False
+
+    def add(self, tag, attrs, position):
+        attributes = dict(reversed(attrs))
+        if tag == "base" and "href" in attributes:
+            self.base = True
+        if attributes.get("id"):
+            self.ids.setdefault(attributes["id"], []).append(position)
+        if tag == "a" and attributes.get("name"):
+            self.names.setdefault(attributes["name"], []).append(position)
+        if tag in ("a", "area"):
+            href = (attributes.get("href") or "").strip(" \t\n\r\f")
+            if href.startswith("#"):
+                self.links.append((href[1:], position))
+
+    def findings(self):
+        for fragment, (line, offset) in self.links:
+            row = dict(line=line, column=offset + 1)
+            if self.base or ":~:" in fragment:
+                yield dict(row, rule="review-fragment")
+                continue
+            if not fragment:
+                continue
+            decoded = unquote(fragment)
+            targets = (self.ids.get(fragment) or self.names.get(fragment)
+                       or self.ids.get(decoded) or self.names.get(decoded))
+            if not targets:
+                if decoded.lower() != "top":
+                    yield dict(row, rule="missing-fragment")
+            elif len(targets) > 1:
+                yield dict(row, rule="ambiguous-fragment", target_count=len(targets),
+                           target_lines=[pos[0] for pos in targets[:2]])
+
+
 class ExportImages(HTMLParser):
     """Inspect static image sources without resolving or disclosing URLs."""
 
-    def __init__(self):
+    def __init__(self, fragments=False):
         super().__init__()
+        self.fragments = FragmentIndex() if fragments else None
         self.checked = 0
         self.document = False
         self.picture_depth = 0
@@ -261,6 +303,8 @@ class ExportImages(HTMLParser):
         self.findings.append(dict(rule=rule, line=line, column=offset + 1))
 
     def handle_starttag(self, tag, attrs):
+        if self.fragments:
+            self.fragments.add(tag, attrs, self.getpos())
         if tag == "html":
             self.document = True
         if tag == "picture":
@@ -287,8 +331,8 @@ class ExportImages(HTMLParser):
             self.report(rule)
 
 
-def inspect_export(text):
-    parser = ExportImages()
+def inspect_export(text, fragments=False):
+    parser = ExportImages(fragments)
     try:
         parser.feed(text)
         parser.close()
@@ -296,7 +340,11 @@ def inspect_export(text):
         raise ValueError("Malformed HTML") from error
     if not parser.document:
         raise ValueError("Expected an exported document with an html start tag")
-    return dict(checked=parser.checked, findings=parser.findings)
+    report = dict(checked=parser.checked, findings=parser.findings)
+    if parser.fragments:
+        report["fragments_checked"] = len(parser.fragments.links)
+        report["findings"].extend(parser.fragments.findings())
+    return report
 
 
 WIDGET_STATE = "application/vnd.jupyter.widget-state+json"
@@ -392,6 +440,8 @@ def main():
     parser.add_argument("notebooks", nargs="+", type=Path, metavar="FILE")
     parser.add_argument("--exported-html", action="store_true",
                         help="inspect static img sources in exported HTML instead of notebooks")
+    parser.add_argument("--fragments", action="store_true",
+                        help="also check fragment-only links in --exported-html")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--widget-dependencies", action="store_true",
                         help="follow saved IPY_MODEL_ references (implies --widget-views)")
@@ -406,6 +456,8 @@ def main():
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
     args = parser.parse_args()
+    if args.fragments and not args.exported_html:
+        parser.error("--fragments requires --exported-html")
     if args.widget_dependencies:
         args.widget_views = True
     if args.exported_html and args.widget_views:
@@ -423,7 +475,7 @@ def main():
                 raise ValueError("File exceeds 32 MiB")
             text = data.decode("utf-8-sig")
             if args.exported_html:
-                report = inspect_export(text)
+                report = inspect_export(text, args.fragments)
             elif args.widget_views:
                 report = widget_views(json.loads(text), args.widget_dependencies)
             else:
@@ -458,6 +510,8 @@ def main():
                     continue
                 if args.exported_html:
                     print("  Line", row["line"], "column", row["column"], row["rule"])
+                    if "target_lines" in row:
+                        print("    First two target lines:", *row["target_lines"])
                     continue
                 if row["rule"] == "duplicate-code-output":
                     print("  Cell", row["cell"], "output", row["output"], row["rule"],
