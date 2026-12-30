@@ -305,21 +305,25 @@ class ExportImages(HTMLParser):
         self.findings.append(dict(rule=rule, line=line, column=offset + 1))
 
     def check_asset(self, tag, attrs):
-        if tag == "script":
-            kind, key = "script", "src"
+        if tag in ("script", "iframe"):
+            if tag == "iframe" and any(k == "srcdoc" for k, _ in attrs):
+                return
+            kind, key = tag, "src"
         elif tag == "link" and any(k == "rel" and "stylesheet" in (v or "").lower().split()
                                    for k, v in attrs):
             kind, key = "stylesheet", "href"
         else:
             return
         values = [(v or "").strip() for k, v in attrs if k == key]
-        if tag == "script" and not values:
+        if tag in ("script", "iframe") and not values:
             return
         self.assets_checked += 1
         if len(values) > 1:
             self.report("duplicate-" + kind)
         elif not values or not values[0]:
             self.report("missing-" + kind)
+        elif tag == "iframe" and values[0].lower() == "about:blank":
+            return
         elif values[0][:5].lower() != "data:":
             self.report("unembedded-" + kind)
 
@@ -481,7 +485,7 @@ def main():
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
     parser.add_argument("--static-assets", action="store_true",
-                        help="also check script and stylesheet references in --exported-html")
+                        help="also check script, stylesheet and iframe references in --exported-html")
     args = parser.parse_args()
     if args.static_assets and not args.exported_html:
         parser.error("--static-assets requires --exported-html")
@@ -528,7 +532,7 @@ def main():
                 continue
             print("  Checked:", report["checked"])
             if "assets_checked" in report:
-                print("  Script and stylesheet references:", report["assets_checked"])
+                print("  Script, stylesheet and iframe references:", report["assets_checked"])
             for row in report["findings"]:
                 if args.widget_views:
                     if "depth" in row:

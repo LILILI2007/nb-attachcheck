@@ -260,7 +260,7 @@ resolve base URLs, evaluate media conditions, or cover CSS, SVG links, JavaScrip
 and other resources. A clean result cannot guarantee offline rendering.
 Malformed or unclosed picture tags can affect which sources get flagged.
 
-### Check script and stylesheet dependencies
+### Check scripts, stylesheets and iframe plots
 
 For a single HTML file intended for offline reading, run
 
@@ -275,9 +275,20 @@ is necessary, bundle a permitted copy and test with networking disabled
 and a fresh browser profile. Relative references require companion files
 and are flagged too.
 
-The additional assets_checked count covers script tags with src and
-link tags whose rel includes stylesheet. For each kind (script or
-stylesheet), unembedded- means a non-data URL, missing- means a blank
+Plotly's iframe renderer can leave a chart in a separate file under
+iframe_figures/ ([reported example](https://github.com/datacebo/datacebo-cookbook/issues/26)).
+With Plotly 7.3.0 and nbconvert 7.17.2 we reproduced this even with
+image embedding enabled. If you see unembedded-iframe, inspect the tag.
+Send the companion folder with the report, preserving relative paths,
+or regenerate the plot with an inline renderer and check the export
+again. Inline plots may still need external scripts.
+
+The additional assets_checked count covers script and iframe tags with
+src and link tags whose rel includes stylesheet. Frames with srcdoc
+are skipped because it takes precedence over src. An explicit about:blank
+frame is counted and accepted. The checker does not inspect nested frame
+documents. For each kind (script, iframe or stylesheet), unembedded-
+means a non-data URL other than that exception, missing- means a blank
 source or absent stylesheet href, and duplicate- means repeated source
 attributes. No URLs are printed. Inline scripts, dynamic imports, CSS
 contents and data URL validity are outside this check. A finding does

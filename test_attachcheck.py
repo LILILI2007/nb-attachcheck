@@ -9,6 +9,29 @@ from attachcheck import html_issue, inspect, inspect_export
 
 
 class StaticAssets(unittest.TestCase):
+    def test_plot_frame(self):
+        text = '<html>\n  <iframe src="iframe_figures/figure_0.html"></iframe>'
+        self.assertEqual(inspect_export(text), dict(checked=0, findings=[]))
+        self.assertEqual(inspect_export(text, static_assets=True), dict(
+            checked=0, assets_checked=1,
+            findings=[dict(rule="unembedded-iframe", line=2, column=3)]))
+
+    def test_frame_overrides(self):
+        text = ('<html><iframe src="ignored" srcdoc="&lt;p&gt;x"></iframe>'
+                '<iframe></iframe><iframe src=" ABOUT:blank "></iframe>'
+                '<iframe src="data:text/html,inline"></iframe>')
+        self.assertEqual(inspect_export(text, static_assets=True),
+                         dict(checked=0, assets_checked=2, findings=[]))
+
+    def test_frame_diagnostics(self):
+        text = ('<html><iframe src=""></iframe><iframe src=a SRC=b></iframe>'
+                '<IFRAME SRC="https://private.invalid/secret"></IFRAME>')
+        report = inspect_export(text, static_assets=True)
+        self.assertEqual(report["assets_checked"], 3)
+        self.assertNotIn("private", json.dumps(report))
+        self.assertEqual([x["rule"] for x in report["findings"]],
+                         ["missing-iframe", "duplicate-iframe", "unembedded-iframe"])
+
     def test_private_sources(self):
         text = ('<html>\n<script src="//private/path"></script>\n'
                 '<link REL="alternate StyleSheet" href="private.css">')
