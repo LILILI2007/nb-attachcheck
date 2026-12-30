@@ -202,6 +202,51 @@ def cell_ids(doc):
     return dict(checked=len(doc["cells"]), findings=findings)
 
 
+def unique_sources(doc):
+    index = {}
+    for number, cell in enumerate(doc["cells"], 1):
+        source = cell.get("source")
+        kind = cell.get("cell_type")
+        if isinstance(source, list) and all(isinstance(line, str) for line in source):
+            source = "".join(source)
+        if not isinstance(source, str) or kind not in ("markdown", "raw", "code"):
+            raise ValueError(f"Invalid source or type in cell {number}")
+        if source.strip():
+            key = (kind, source)
+            index[key] = None if key in index else number
+    return index
+
+
+def compare_ids(doc, baseline):
+    if cell_ids(baseline)["findings"] or any("id" not in c for c in baseline["cells"]):
+        raise ValueError("Baseline requires valid unique IDs in every cell")
+    report = cell_ids(doc)
+    previous = unique_sources(baseline)
+    invalid = {row["cell"] for row in report["findings"]}
+    report["compared"] = 0
+    for key, number in unique_sources(doc).items():
+        old = previous.get(key)
+        if not number or not old or number in invalid:
+            continue
+        current = doc["cells"][number - 1]
+        if "id" not in current:
+            report["findings"].append(dict(cell=number, rule="missing-cell-id"))
+            continue
+        report["compared"] += 1
+        if current["id"] != baseline["cells"][old - 1]["id"]:
+            report["findings"].append(dict(cell=number, rule="changed-cell-id", baseline_cell=old))
+    report["findings"].sort(key=lambda row: row["cell"])
+    return report
+
+
+def read_text(path):
+    with path.open("rb") as stream:
+        data = stream.read(32 * 1024 * 1024 + 1)
+    if len(data) > 32 * 1024 * 1024:
+        raise ValueError("File exceeds 32 MiB")
+    return data.decode("utf-8-sig")
+
+
 def inspect(doc, nbconvert_html=False, nbconvert_markdown=False, case_insensitive_output=False,
             output_stem=None):
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
@@ -491,6 +536,8 @@ def widget_views(doc, dependencies=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("notebooks", nargs="+", type=Path, metavar="FILE")
+    parser.add_argument("--id-baseline", type=Path, metavar="OLD",
+                        help="compare IDs of unique unchanged cells against OLD (implies --cell-ids)")
     parser.add_argument("--cell-ids", action="store_true",
                         help="check original notebook cell IDs before automatic repair")
     parser.add_argument("--exported-html", action="store_true",
@@ -513,6 +560,10 @@ def main():
     parser.add_argument("--static-assets", action="store_true",
                         help="also check script, stylesheet and iframe references in --exported-html")
     args = parser.parse_args()
+    if args.id_baseline:
+        if len(args.notebooks) != 1:
+            parser.error("--id-baseline requires one current notebook")
+        args.cell_ids = True
     if args.cell_ids and (args.exported_html or args.widget_views or args.widget_dependencies
                           or args.nbconvert_html or args.nbconvert_markdown
                           or args.case_insensitive_output or args.include_code_outputs):
@@ -532,12 +583,13 @@ def main():
     status = 0
     for path in args.notebooks:
         try:
-            with path.open("rb") as stream:
-                data = stream.read(32 * 1024 * 1024 + 1)
-            if len(data) > 32 * 1024 * 1024:
-                raise ValueError("File exceeds 32 MiB")
-            text = data.decode("utf-8-sig")
-            if args.cell_ids:
+            text = read_text(path)
+            if args.id_baseline:
+                try:
+                    report = compare_ids(json.loads(text), json.loads(read_text(args.id_baseline)))
+                except (ValueError, OSError, RecursionError) as exc:
+                    raise ValueError(f"ID comparison failed: {exc}") from exc
+            elif args.cell_ids:
                 report = cell_ids(json.loads(text))
             elif args.exported_html:
                 report = inspect_export(text, args.fragments, args.static_assets)
@@ -563,11 +615,15 @@ def main():
                 print("  Error:", ascii(report["error"]))
                 continue
             print("  Checked:", report["checked"])
+            if "compared" in report:
+                print("  IDs compared:", report["compared"])
             if "assets_checked" in report:
                 print("  Script, stylesheet and iframe references:", report["assets_checked"])
             for row in report["findings"]:
                 if args.cell_ids:
                     detail = f" first in cell {row['first_cell']}" if "first_cell" in row else ""
+                    if "baseline_cell" in row:
+                        detail = f" baseline cell {row['baseline_cell']}"
                     print("  Cell", row["cell"], row["rule"] + detail)
                     continue
                 if args.widget_views:

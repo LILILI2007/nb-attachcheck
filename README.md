@@ -352,6 +352,22 @@ Use it separately from attachment, widget and exported HTML checks.
 
 ## CI and limits for notebooks
 
+### Catch ID churn during regeneration
+
+```sh
+python attachcheck.py --id-baseline previous.ipynb --json regenerated.ipynb
+```
+
+This runs the ID check on one current notebook and reports changed-cell-id
+with current cell and baseline_cell numbers (one-based). The baseline needs
+valid unique IDs throughout. Match by exact cell type and source after joining
+source arrays. Moves and new outputs are fine. Blank sources and sources
+repeated within the same type on either side are skipped. A matched cell
+missing an ID is flagged even on v4.4. The compared count shows how many
+ID pairs were checked. Zero matches can pass, so inspect this count in CI.
+Edits may prevent matching, and a replacement with identical source can
+look like an ID change. This checks stability, not general file freshness.
+
 Exit 0 means no detected issues, 1 means findings, and 2 means a usage or
 input error. Default JSON contains a list of per-file reports with markdown_cells,
 checked and findings, or an error. Input errors take priority across files.

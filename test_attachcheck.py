@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from attachcheck import cell_ids, html_issue, inspect, inspect_export
+from attachcheck import cell_ids, compare_ids, html_issue, inspect, inspect_export
 
 
 class CellIDs(unittest.TestCase):
@@ -31,6 +31,42 @@ class CellIDs(unittest.TestCase):
         for minor in (None, -1, True, "5"):
             with self.assertRaises(ValueError):
                 cell_ids(dict(nbformat=4, nbformat_minor=minor, cells=[]))
+
+
+class Baseline(unittest.TestCase):
+    @staticmethod
+    def doc(*pairs):
+        return dict(nbformat=4, nbformat_minor=5, cells=[
+            dict(cell_type="code", source=src, id=key) for src, key in pairs])
+
+    def test_reordered(self):
+        old = self.doc(("a", "x"), ("bc", "y"))
+        new = self.doc((["b", "c"], "z"), ("a", "x"))
+        self.assertEqual(compare_ids(new, old), dict(checked=2, compared=2, findings=[
+            dict(cell=1, rule="changed-cell-id", baseline_cell=2)]))
+
+    def test_skip_ambiguous(self):
+        old = self.doc(("a", "x"), ("a", "y"), ("b", "z"), (" ", "q"), ("c", "p"))
+        new = self.doc(("a", "s"), ("b", "t"), ("b", "u"), (" ", "v"), ("c", "w"))
+        new["cells"][-1]["cell_type"] = "raw"
+        for a, b in [(old, new), (new, old)]:
+            self.assertEqual(compare_ids(a, b), dict(checked=5, compared=0, findings=[]))
+
+    def test_invalid(self):
+        old = self.doc(("a", "x"))
+        for bad in [self.doc(("a", "x"), ("b", "x")), self.doc(([1], "y"))]:
+            with self.assertRaises(ValueError):
+                compare_ids(old, bad)
+        new = self.doc(("a", ""))
+        self.assertEqual(compare_ids(new, old)["findings"], [dict(cell=1, rule="invalid-cell-id")])
+
+    def test_missing(self):
+        old = self.doc(("a", "x"))
+        new = self.doc(("a", "y"))
+        del new["cells"][0]["id"]
+        for minor in [4, 5]:
+            new["nbformat_minor"] = minor
+            self.assertEqual(compare_ids(new, old)["findings"], [dict(cell=1, rule="missing-cell-id")])
 
 
 class StaticAssets(unittest.TestCase):
