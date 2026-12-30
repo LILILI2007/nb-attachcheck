@@ -286,8 +286,10 @@ class FragmentIndex:
 class ExportImages(HTMLParser):
     """Inspect static image sources without resolving or disclosing URLs."""
 
-    def __init__(self, fragments=False):
+    def __init__(self, fragments=False, static_assets=False):
         super().__init__()
+        self.static_assets = static_assets
+        self.assets_checked = 0
         self.fragments = FragmentIndex() if fragments else None
         self.checked = 0
         self.document = False
@@ -302,7 +304,28 @@ class ExportImages(HTMLParser):
         line, offset = self.getpos()
         self.findings.append(dict(rule=rule, line=line, column=offset + 1))
 
+    def check_asset(self, tag, attrs):
+        if tag == "script":
+            kind, key = "script", "src"
+        elif tag == "link" and any(k == "rel" and "stylesheet" in (v or "").lower().split()
+                                   for k, v in attrs):
+            kind, key = "stylesheet", "href"
+        else:
+            return
+        values = [(v or "").strip() for k, v in attrs if k == key]
+        if tag == "script" and not values:
+            return
+        self.assets_checked += 1
+        if len(values) > 1:
+            self.report("duplicate-" + kind)
+        elif not values or not values[0]:
+            self.report("missing-" + kind)
+        elif values[0][:5].lower() != "data:":
+            self.report("unembedded-" + kind)
+
     def handle_starttag(self, tag, attrs):
+        if self.static_assets:
+            self.check_asset(tag, attrs)
         if self.fragments:
             self.fragments.add(tag, attrs, self.getpos())
         if tag == "html":
@@ -331,8 +354,8 @@ class ExportImages(HTMLParser):
             self.report(rule)
 
 
-def inspect_export(text, fragments=False):
-    parser = ExportImages(fragments)
+def inspect_export(text, fragments=False, static_assets=False):
+    parser = ExportImages(fragments, static_assets)
     try:
         parser.feed(text)
         parser.close()
@@ -341,6 +364,8 @@ def inspect_export(text, fragments=False):
     if not parser.document:
         raise ValueError("Expected an exported document with an html start tag")
     report = dict(checked=parser.checked, findings=parser.findings)
+    if static_assets:
+        report["assets_checked"] = parser.assets_checked
     if parser.fragments:
         report["fragments_checked"] = len(parser.fragments.links)
         report["findings"].extend(parser.fragments.findings())
@@ -455,7 +480,11 @@ def main():
                         help="include Markdown checks and compare extracted code output filenames")
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
+    parser.add_argument("--static-assets", action="store_true",
+                        help="also check script and stylesheet references in --exported-html")
     args = parser.parse_args()
+    if args.static_assets and not args.exported_html:
+        parser.error("--static-assets requires --exported-html")
     if args.fragments and not args.exported_html:
         parser.error("--fragments requires --exported-html")
     if args.widget_dependencies:
@@ -475,7 +504,7 @@ def main():
                 raise ValueError("File exceeds 32 MiB")
             text = data.decode("utf-8-sig")
             if args.exported_html:
-                report = inspect_export(text, args.fragments)
+                report = inspect_export(text, args.fragments, args.static_assets)
             elif args.widget_views:
                 report = widget_views(json.loads(text), args.widget_dependencies)
             else:
@@ -498,6 +527,8 @@ def main():
                 print("  Error:", ascii(report["error"]))
                 continue
             print("  Checked:", report["checked"])
+            if "assets_checked" in report:
+                print("  Script and stylesheet references:", report["assets_checked"])
             for row in report["findings"]:
                 if args.widget_views:
                     if "depth" in row:

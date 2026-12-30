@@ -5,7 +5,40 @@ import sys
 import tempfile
 import unittest
 
-from attachcheck import html_issue, inspect
+from attachcheck import html_issue, inspect, inspect_export
+
+
+class StaticAssets(unittest.TestCase):
+    def test_private_sources(self):
+        text = ('<html>\n<script src="//private/path"></script>\n'
+                '<link REL="alternate StyleSheet" href="private.css">')
+        self.assertEqual(inspect_export(text), {"checked": 0, "findings": []})
+        report = inspect_export(text, static_assets=True)
+        self.assertEqual(report["assets_checked"], 2)
+        self.assertNotIn("private", json.dumps(report))
+        self.assertEqual(report["findings"], [
+            dict(line=2, column=1, rule="unembedded-script"),
+            dict(line=3, column=1, rule="unembedded-stylesheet")])
+
+    def test_inline_and_other_links(self):
+        report = inspect_export('<html><script>run()</script><link rel=icon href=a>'
+                                '<script src=" DATA:text/javascript,"></script>'
+                                '<link rel=stylesheet href="data:text/css,">', static_assets=True)
+        self.assertEqual(report, dict(checked=0, assets_checked=2, findings=[]))
+
+    def test_attributes(self):
+        result = inspect_export('<html><script src></script><script src=a src=b></script>'
+                                '<link rel=stylesheet><link rel=stylesheet href=a href=b>',
+                                static_assets=True)
+        self.assertEqual([x["rule"] for x in result["findings"]],
+                         ["missing-script", "duplicate-script",
+                          "missing-stylesheet", "duplicate-stylesheet"])
+
+    def test_together(self):
+        result = inspect_export('<html><script src=a></script><img src=b><a href="#absent">',
+                                fragments=True, static_assets=True)
+        self.assertEqual([x["rule"] for x in result["findings"]],
+                         ["unembedded-script", "unembedded-src", "missing-fragment"])
 
 
 def md(source, **items):

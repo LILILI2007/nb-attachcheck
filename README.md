@@ -260,6 +260,30 @@ resolve base URLs, evaluate media conditions, or cover CSS, SVG links, JavaScrip
 and other resources. A clean result cannot guarantee offline rendering.
 Malformed or unclosed picture tags can affect which sources get flagged.
 
+### Check script and stylesheet dependencies
+
+For a single HTML file intended for offline reading, run
+
+```sh
+python attachcheck.py --exported-html --static-assets --json report.html
+```
+
+An HTML export of a notebook with a formula still referenced RequireJS
+and MathJax on a CDN with nbconvert 7.17.2 and image embedding enabled.
+Use the reported line and column to inspect the template. If a library
+is necessary, bundle a permitted copy and test with networking disabled
+and a fresh browser profile. Relative references require companion files
+and are flagged too.
+
+The additional assets_checked count covers script tags with src and
+link tags whose rel includes stylesheet. For each kind (script or
+stylesheet), unembedded- means a non-data URL, missing- means a blank
+source or absent stylesheet href, and duplicate- means repeated source
+attributes. No URLs are printed. Inline scripts, dynamic imports, CSS
+contents and data URL validity are outside this check. A finding does
+not establish that the dependency is used. A clean result cannot
+guarantee offline rendering. Can be combined with --fragments.
+
 ### Check the exported table of contents
 
 GitHub heading links can differ from nbconvert's generated IDs
