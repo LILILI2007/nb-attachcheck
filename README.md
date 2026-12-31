@@ -260,7 +260,7 @@ resolve base URLs, evaluate media conditions, or cover CSS, SVG links, JavaScrip
 and other resources. A clean result cannot guarantee offline rendering.
 Malformed or unclosed picture tags can affect which sources get flagged.
 
-### Check scripts, stylesheets and iframe plots
+### Check scripts, stylesheets, iframe plots and media
 
 For a single HTML file intended for offline reading, run
 
@@ -283,13 +283,23 @@ Send the companion folder with the report, preserving relative paths,
 or regenerate the plot with an inline renderer and check the export
 again. Inline plots may still need external scripts.
 
-The additional assets_checked count covers script and iframe tags with
-src and link tags whose rel includes stylesheet. Frames with srcdoc
+IPython Video(filename="demo.mp4") can leave a local path in the report
+even with HTMLExporter.embed_images enabled. Use Video(filename="demo.mp4",
+embed=True) for small clips you can redistribute, then rerun and export.
+For large clips, distribute the files alongside the HTML and verify paths.
+
+The additional assets_checked count covers script, iframe, video and audio tags with
+src and link tags whose rel includes stylesheet. It also counts video
+poster attributes and source and track tags inside audio or video.
+Each media alternative is checked, even if a browser might skip it.
+Source findings use the enclosing audio or video kind. Playback, codec
+support and JavaScript-created media are outside this check.
+Frames with srcdoc
 are skipped because it takes precedence over src. An explicit about:blank
 frame is counted and accepted. The checker does not inspect nested frame
-documents. For each kind (script, iframe or stylesheet), unembedded-
+documents. For each kind, unembedded-
 means a non-data URL other than that exception, missing- means a blank
-source or absent stylesheet href, and duplicate- means repeated source
+reference or absent required attribute, and duplicate- means repeated source
 attributes. No URLs are printed. Inline scripts, dynamic imports, CSS
 contents and data URL validity are outside this check. A finding does
 not establish that the dependency is used. A clean result cannot

@@ -362,10 +362,13 @@ class ExportImages(HTMLParser):
         self.fragments = FragmentIndex() if fragments else None
         self.checked = 0
         self.document = False
+        self.media = []
         self.picture_depth = 0
         self.findings = []
 
     def handle_endtag(self, tag):
+        if self.media and self.media[-1] == tag:
+            self.media.pop()
         if tag == "picture" and self.picture_depth:
             self.picture_depth -= 1
 
@@ -374,30 +377,39 @@ class ExportImages(HTMLParser):
         self.findings.append(dict(rule=rule, line=line, column=offset + 1))
 
     def check_asset(self, tag, attrs):
-        if tag in ("script", "iframe"):
+        if tag == "video":
+            self.check_reference("poster", "poster", attrs, optional=True)
+        if tag in ("script", "iframe", "audio", "video"):
             if tag == "iframe" and any(k == "srcdoc" for k, _ in attrs):
                 return
             kind, key = tag, "src"
+        elif tag in ("source", "track") and self.media and not self.picture_depth:
+            kind, key = self.media[-1] if tag == "source" else "track", "src"
         elif tag == "link" and any(k == "rel" and "stylesheet" in (v or "").lower().split()
                                    for k, v in attrs):
             kind, key = "stylesheet", "href"
         else:
             return
+        self.check_reference(kind, key, attrs, optional=tag in ("script", "iframe", "audio", "video"))
+
+    def check_reference(self, kind, key, attrs, optional=False):
         values = [(v or "").strip() for k, v in attrs if k == key]
-        if tag in ("script", "iframe") and not values:
+        if optional and not values:
             return
         self.assets_checked += 1
         if len(values) > 1:
             self.report("duplicate-" + kind)
         elif not values or not values[0]:
             self.report("missing-" + kind)
-        elif tag == "iframe" and values[0].lower() == "about:blank":
+        elif kind == "iframe" and values[0].lower() == "about:blank":
             return
         elif values[0][:5].lower() != "data:":
             self.report("unembedded-" + kind)
 
     def handle_starttag(self, tag, attrs):
         if self.static_assets:
+            if tag in ("audio", "video"):
+                self.media.append(tag)
             self.check_asset(tag, attrs)
         if self.fragments:
             self.fragments.add(tag, attrs, self.getpos())
@@ -558,7 +570,7 @@ def main():
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
     parser.add_argument("--static-assets", action="store_true",
-                        help="also check script, stylesheet and iframe references in --exported-html")
+                        help="also check script, stylesheet, iframe and media references in --exported-html")
     args = parser.parse_args()
     if args.id_baseline:
         if len(args.notebooks) != 1:
@@ -618,7 +630,7 @@ def main():
             if "compared" in report:
                 print("  IDs compared:", report["compared"])
             if "assets_checked" in report:
-                print("  Script, stylesheet and iframe references:", report["assets_checked"])
+                print("  Script, stylesheet, iframe and media references:", report["assets_checked"])
             for row in report["findings"]:
                 if args.cell_ids:
                     detail = f" first in cell {row['first_cell']}" if "first_cell" in row else ""

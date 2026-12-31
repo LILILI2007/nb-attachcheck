@@ -70,6 +70,38 @@ class Baseline(unittest.TestCase):
 
 
 class StaticAssets(unittest.TestCase):
+    def test_media(self):
+        text = ('<html><video src="private.mp4" poster="cover.jpg">'
+                '<track src="captions.vtt"></video><audio src="sound.wav"></audio>')
+        self.assertEqual(inspect_export(text)["findings"], [])
+        report = inspect_export(text, static_assets=True)
+        self.assertEqual(report["assets_checked"], 4)
+        self.assertNotIn("private", str(report))
+        self.assertEqual([x["rule"] for x in report["findings"]],
+                         ["unembedded-poster", "unembedded-video", "unembedded-track", "unembedded-audio"])
+
+    def test_media_sources(self):
+        text = ('<html><video><source src="data:video/mp4,abc"><source src="clip.webm"></video>'
+                '<audio><source src="a.wav"/></audio><source src="ignored">'
+                '<picture><source srcset="image.jpg"></picture>')
+        report = inspect_export(text, static_assets=True)
+        self.assertEqual(report["assets_checked"], 3)
+        self.assertEqual([x["rule"] for x in report["findings"]],
+                         ["unembedded-video", "unembedded-audio", "review-srcset"])
+
+    def test_media_invalid(self):
+        text = '<html><audio src=""></audio><video poster><source src=a SRC=b><track></video>'
+        report = inspect_export(text, static_assets=True)
+        self.assertEqual([x["rule"] for x in report["findings"]],
+                         ["missing-audio", "missing-poster", "duplicate-video", "missing-track"])
+
+    def test_media_inline(self):
+        text = ('<html><video poster="data:image/png,abc"><source src="DATA:video/mp4,abc">'
+                '<track src="data:text/vtt,abc"></video><audio src="data:audio/wav,abc"></audio>')
+        self.assertEqual(inspect_export(text, static_assets=True),
+                         dict(checked=0, assets_checked=4, findings=[]))
+
+
     def test_plot_frame(self):
         text = '<html>\n  <iframe src="iframe_figures/figure_0.html"></iframe>'
         self.assertEqual(inspect_export(text), dict(checked=0, findings=[]))
