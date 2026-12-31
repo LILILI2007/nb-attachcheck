@@ -305,6 +305,26 @@ contents and data URL validity are outside this check. A finding does
 not establish that the dependency is used. A clean result cannot
 guarantee offline rendering. Can be combined with --fragments.
 
+### Check reveal.js slides for offline use
+
+```sh
+python attachcheck.py --exported-html --reveal-media talk.slides.html
+```
+
+This enables --static-assets and interprets [lazy data-src attributes](https://revealjs.com/media/)
+on images, audio, video, media sources and iframes as src. If both appear,
+the placeholder src and lazy URL are checked separately (lazy- prefix for
+the extra reference). Use this mode only for reveal.js decks.
+
+On section tags, the checker also counts data-background-image,
+data-background-iframe and data-background-video. Each attribute counts
+once. A video background starting with a data URL triggers
+review-background-video because [comma-separated video sources can conflict
+with data URLs](https://github.com/hakimel/reveal.js/issues/2469).
+Test the deck offline with the intended reveal.js version. This check skips
+the generic data-background shorthand, CSS and dynamically inserted slides.
+The exporter may still reference external scripts or stylesheets.
+
 ### Check the exported table of contents
 
 GitHub heading links can differ from nbconvert's generated IDs

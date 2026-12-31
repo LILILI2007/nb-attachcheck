@@ -355,9 +355,10 @@ class FragmentIndex:
 class ExportImages(HTMLParser):
     """Inspect static image sources without resolving or disclosing URLs."""
 
-    def __init__(self, fragments=False, static_assets=False):
+    def __init__(self, fragments=False, static_assets=False, reveal_media=False):
         super().__init__()
-        self.static_assets = static_assets
+        self.reveal_media = reveal_media
+        self.static_assets = static_assets or reveal_media
         self.assets_checked = 0
         self.fragments = FragmentIndex() if fragments else None
         self.checked = 0
@@ -403,10 +404,26 @@ class ExportImages(HTMLParser):
             self.report("missing-" + kind)
         elif kind == "iframe" and values[0].lower() == "about:blank":
             return
+        elif kind == "background-video" and values[0][:5].lower() == "data:":
+            self.report("review-background-video")
         elif values[0][:5].lower() != "data:":
             self.report("unembedded-" + kind)
 
+    def slide_attributes(self, tag, attrs):
+        if tag == "section":
+            for kind in ("background-image", "background-video", "background-iframe"):
+                self.check_reference(kind, "data-" + kind, attrs, optional=True)
+        if tag not in ("img", "video", "audio", "iframe") and not (
+                tag == "source" and self.media and not self.picture_depth):
+            return attrs
+        if not any(k == "src" for k, _ in attrs):
+            return [("src" if k == "data-src" else k, value) for k, value in attrs]
+        self.check_reference("lazy-" + tag, "data-src", attrs, optional=True)
+        return attrs
+
     def handle_starttag(self, tag, attrs):
+        if self.reveal_media:
+            attrs = self.slide_attributes(tag, attrs)
         if self.static_assets:
             if tag in ("audio", "video"):
                 self.media.append(tag)
@@ -439,8 +456,8 @@ class ExportImages(HTMLParser):
             self.report(rule)
 
 
-def inspect_export(text, fragments=False, static_assets=False):
-    parser = ExportImages(fragments, static_assets)
+def inspect_export(text, fragments=False, static_assets=False, reveal_media=False):
+    parser = ExportImages(fragments, static_assets, reveal_media)
     try:
         parser.feed(text)
         parser.close()
@@ -449,7 +466,7 @@ def inspect_export(text, fragments=False, static_assets=False):
     if not parser.document:
         raise ValueError("Expected an exported document with an html start tag")
     report = dict(checked=parser.checked, findings=parser.findings)
-    if static_assets:
+    if parser.static_assets:
         report["assets_checked"] = parser.assets_checked
     if parser.fragments:
         report["fragments_checked"] = len(parser.fragments.links)
@@ -569,6 +586,8 @@ def main():
                         help="include Markdown checks and compare extracted code output filenames")
     parser.add_argument("--nbconvert-html", action="store_true",
                         help="check raw image tags, strict base64 and PNG/JPEG signatures for HTML export")
+    parser.add_argument("--reveal-media", action="store_true",
+                        help="check reveal.js lazy media and slide backgrounds (implies --static-assets)")
     parser.add_argument("--static-assets", action="store_true",
                         help="also check script, stylesheet, iframe and media references in --exported-html")
     args = parser.parse_args()
@@ -580,6 +599,10 @@ def main():
                           or args.nbconvert_html or args.nbconvert_markdown
                           or args.case_insensitive_output or args.include_code_outputs):
         parser.error("Use --cell-ids separately from other checks")
+    if args.reveal_media:
+        if not args.exported_html:
+            parser.error("--reveal-media requires --exported-html")
+        args.static_assets = True
     if args.static_assets and not args.exported_html:
         parser.error("--static-assets requires --exported-html")
     if args.fragments and not args.exported_html:
@@ -604,7 +627,7 @@ def main():
             elif args.cell_ids:
                 report = cell_ids(json.loads(text))
             elif args.exported_html:
-                report = inspect_export(text, args.fragments, args.static_assets)
+                report = inspect_export(text, args.fragments, args.static_assets, args.reveal_media)
             elif args.widget_views:
                 report = widget_views(json.loads(text), args.widget_dependencies)
             else:
@@ -630,7 +653,7 @@ def main():
             if "compared" in report:
                 print("  IDs compared:", report["compared"])
             if "assets_checked" in report:
-                print("  Script, stylesheet, iframe and media references:", report["assets_checked"])
+                print("  Additional asset references:", report["assets_checked"])
             for row in report["findings"]:
                 if args.cell_ids:
                     detail = f" first in cell {row['first_cell']}" if "first_cell" in row else ""

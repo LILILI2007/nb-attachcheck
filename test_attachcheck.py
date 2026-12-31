@@ -69,6 +69,40 @@ class Baseline(unittest.TestCase):
             self.assertEqual(compare_ids(new, old)["findings"], [dict(cell=1, rule="missing-cell-id")])
 
 
+class RevealMedia(unittest.TestCase):
+    def test_lazy(self):
+        text = ('<html><img data-src="data:image/png,abc"><iframe data-src="private"></iframe>'
+                '<audio><source data-src="data:audio/wav,abc"></audio><video data-src="file"></video>')
+        report = inspect_export(text, reveal_media=True)
+        self.assertNotIn("private", str(report))
+        self.assertEqual(report["assets_checked"], 3)
+        self.assertEqual([x["rule"] for x in report["findings"]],
+                         ["unembedded-iframe", "unembedded-video"])
+        self.assertEqual(inspect_export(text)["findings"][0]["rule"], "missing-src")
+
+    def test_placeholder(self):
+        text = ('<html><img src="data:image/png,abc" data-src="private">'
+                '<video><source src="movie" data-src="other"></video>')
+        report = inspect_export(text, reveal_media=True)
+        self.assertEqual([x["rule"] for x in report["findings"]],
+                         ["unembedded-lazy-img", "unembedded-lazy-source", "unembedded-video"])
+
+    def test_backgrounds(self):
+        text = ('<html><section data-background-image="cover" data-background-video="data:video/mp4,abc"'
+                ' data-background-iframe="https://example.org"></section><section data-background="blue">')
+        report = inspect_export(text, reveal_media=True)
+        self.assertEqual(report["assets_checked"], 3)
+        self.assertEqual([x["rule"] for x in report["findings"]],
+                         ["unembedded-background-image", "review-background-video",
+                          "unembedded-background-iframe"])
+
+    def test_invalid(self):
+        text = '<html><img data-src data-src="two"><section data-background-video=""><script src="cdn"></script>'
+        report = inspect_export(text, reveal_media=True)
+        self.assertEqual([x["rule"] for x in report["findings"]],
+                         ["duplicate-src", "missing-background-video", "unembedded-script"])
+
+
 class StaticAssets(unittest.TestCase):
     def test_media(self):
         text = ('<html><video src="private.mp4" poster="cover.jpg">'
