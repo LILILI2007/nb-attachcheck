@@ -353,6 +353,36 @@ over named anchors at each step. Empty fragments and top are accepted.
 No external links are visited. This static check does not follow paths,
 interpret scripts, distinguish inert templates or validate PDF navigation.
 
+## Check execution counts before sharing a notebook
+
+After stripping outputs or generating notebooks, run this separate check
+on the saved v4 JSON. It lists all affected cells and outputs in one pass.
+
+```sh
+python attachcheck.py --execution-counts report.ipynb
+python attachcheck.py --execution-counts --json a.ipynb b.ipynb
+```
+
+Every code cell and each `execute_result` needs an `execution_count`.
+Use `null` for an unknown count. A missing key produces
+`missing-execution-count`. Only nonnegative integers and null pass
+(`1.0`, strings and booleans produce `invalid-execution-count`).
+Remove the key entirely from Markdown and raw cells and from stream,
+error and display_data outputs (`unexpected-execution-count`).
+
+For example, if both the first cell and its second output lack a required
+count, the report includes both locations, numbered from one.
+
+```text
+  Cell 1 missing-execution-count
+  Cell 1 output 2 missing-execution-count
+```
+
+`checked` counts required positions. Exit codes are 0 for clean input,
+1 for findings and 2 for input or usage errors. Unknown cell and output
+types are skipped. This check does not validate the whole schema, infer
+execution order, compare counts or change the file.
+
 ## Check cell IDs before loading or converting a notebook
 
 Copying a cell can duplicate its identifier

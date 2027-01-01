@@ -5,7 +5,54 @@ import sys
 import tempfile
 import unittest
 
-from attachcheck import cell_ids, compare_ids, html_issue, inspect, inspect_export
+from attachcheck import cell_ids, compare_ids, execution_counts, html_issue, inspect, inspect_export
+
+
+class ExecutionCounts(unittest.TestCase):
+    def test_both_missing(self):
+        cell = dict(cell_type="code", outputs=[dict(output_type="stream"),
+                                               dict(output_type="execute_result")])
+        result = execution_counts(dict(nbformat=4, cells=[dict(cell_type="markdown"), cell]))
+        self.assertEqual(result, dict(checked=2, findings=[
+            dict(cell=2, rule="missing-execution-count"),
+            dict(cell=2, output=2, rule="missing-execution-count")]))
+
+    def test_values(self):
+        for value in (None, 0, 7, -1, False, True, 1.0, 1.5, "PRIVATE", [], {}):
+            result = dict(output_type="execute_result", execution_count=value)
+            cell = dict(cell_type="code", execution_count=value, outputs=[result])
+            report = execution_counts(dict(nbformat=4, cells=[cell]))
+            expected = 0 if value is None or type(value) is int and value >= 0 else 2
+            self.assertEqual([r["rule"] for r in report["findings"]],
+                             ["invalid-execution-count"] * expected)
+            self.assertNotIn("PRIVATE", str(report))
+
+    def test_unexpected(self):
+        outputs = [dict(output_type=t, execution_count=None)
+                   for t in ("error", "display_data", "stream", "custom")]
+        doc = dict(nbformat=4, cells=[dict(cell_type="raw", execution_count=2),
+                                     dict(cell_type="code", execution_count=0, outputs=outputs)])
+        report = execution_counts(doc)
+        self.assertEqual(report["checked"], 1)
+        self.assertEqual([r["rule"] for r in report["findings"]], ["unexpected-execution-count"] * 4)
+
+    def test_malformed(self):
+        for cell in (None, {}, dict(cell_type="code"), dict(cell_type="code", outputs=[{}])):
+            with self.assertRaises(ValueError):
+                execution_counts(dict(nbformat=4, cells=[cell]))
+
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.ipynb"
+            path.write_text(json.dumps(dict(nbformat=4, cells=[
+                dict(cell_type="code", source="PRIVATE", outputs=[dict(output_type="execute_result")])])))
+            cmd = [sys.executable, "-B", Path(__file__).with_name("attachcheck.py"),
+                   "--execution-counts", path]
+            result = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"Cell 1 output 1 missing-execution-count", result.stdout)
+            self.assertNotIn(b"PRIVATE", result.stdout + result.stderr)
+            self.assertEqual(subprocess.run(cmd + ["--cell-ids"], capture_output=True).returncode, 2)
 
 
 class CellIDs(unittest.TestCase):

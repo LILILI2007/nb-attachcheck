@@ -178,6 +178,45 @@ def markdown_collisions(cells, case_insensitive=False, output_stem=None):
                 yield overwrite("markdown-case-overwrite", entry, winner, spelling)
 
 
+def execution_counts(doc):
+    if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
+        raise ValueError("Expected a v4 notebook with a cells array")
+    findings = []
+    checked = 0
+
+    def check(node, required, **location):
+        nonlocal checked
+        if not required:
+            if "execution_count" in node:
+                findings.append(dict(**location, rule="unexpected-execution-count"))
+            return
+        checked += 1
+        value = node.get("execution_count")
+        if "execution_count" not in node:
+            findings.append(dict(**location, rule="missing-execution-count"))
+        elif value is not None and (type(value) is not int or value < 0):
+            findings.append(dict(**location, rule="invalid-execution-count"))
+
+    for number, cell in enumerate(doc["cells"], 1):
+        if not isinstance(cell, dict) or not isinstance(cell.get("cell_type"), str):
+            raise ValueError(f"Invalid cell {number}")
+        kind = cell["cell_type"]
+        if kind in ("markdown", "raw"):
+            check(cell, False, cell=number)
+        if kind != "code":
+            continue
+        check(cell, True, cell=number)
+        if not isinstance(cell.get("outputs"), list):
+            raise ValueError(f"Invalid outputs in cell {number}")
+        for position, output in enumerate(cell["outputs"], 1):
+            if not isinstance(output, dict) or not isinstance(output.get("output_type"), str):
+                raise ValueError(f"Invalid output {position} in cell {number}")
+            kind = output["output_type"]
+            if kind in ("execute_result", "display_data", "stream", "error"):
+                check(output, kind == "execute_result", cell=number, output=position)
+    return dict(checked=checked, findings=findings)
+
+
 def cell_ids(doc):
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
         raise ValueError("Expected a v4 notebook with a cells array")
@@ -567,6 +606,8 @@ def main():
     parser.add_argument("notebooks", nargs="+", type=Path, metavar="FILE")
     parser.add_argument("--id-baseline", type=Path, metavar="OLD",
                         help="compare IDs of unique unchanged cells against OLD (implies --cell-ids)")
+    parser.add_argument("--execution-counts", action="store_true",
+                        help="check execution_count fields in code cells and their outputs")
     parser.add_argument("--cell-ids", action="store_true",
                         help="check original notebook cell IDs before automatic repair")
     parser.add_argument("--exported-html", action="store_true",
@@ -591,6 +632,9 @@ def main():
     parser.add_argument("--static-assets", action="store_true",
                         help="also check script, stylesheet, iframe and media references in --exported-html")
     args = parser.parse_args()
+    if args.execution_counts and any(value for key, value in vars(args).items()
+                                     if key not in ("notebooks", "json", "execution_counts")):
+        parser.error("Use --execution-counts separately from other checks")
     if args.id_baseline:
         if len(args.notebooks) != 1:
             parser.error("--id-baseline requires one current notebook")
@@ -624,6 +668,8 @@ def main():
                     report = compare_ids(json.loads(text), json.loads(read_text(args.id_baseline)))
                 except (ValueError, OSError, RecursionError) as exc:
                     raise ValueError(f"ID comparison failed: {exc}") from exc
+            elif args.execution_counts:
+                report = execution_counts(json.loads(text))
             elif args.cell_ids:
                 report = cell_ids(json.loads(text))
             elif args.exported_html:
@@ -655,6 +701,10 @@ def main():
             if "assets_checked" in report:
                 print("  Additional asset references:", report["assets_checked"])
             for row in report["findings"]:
+                if args.execution_counts:
+                    location = f" output {row['output']}" if "output" in row else ""
+                    print(f"  Cell {row['cell']}{location}", row["rule"])
+                    continue
                 if args.cell_ids:
                     detail = f" first in cell {row['first_cell']}" if "first_cell" in row else ""
                     if "baseline_cell" in row:
