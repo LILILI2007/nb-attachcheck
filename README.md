@@ -410,6 +410,27 @@ each copied cell that reused an ID, then rerun the check and review the
 diff. The check requires an integer nbformat_minor of zero or greater.
 Use it separately from attachment, widget and exported HTML checks.
 
+### Check IDs against the declared notebook version
+
+Some tools add IDs while leaving a notebook at format 4.4
+([example](https://github.com/AgLyx3/we-love-jupyter-notebook/issues/35)).
+To find every affected cell before a strict reader rejects the file, run
+
+~~~sh
+python attachcheck.py --id-schema --json legacy.ipynb
+~~~
+
+This includes the usual `--cell-ids` checks and reports `unexpected-cell-id`
+for each ID key in formats 4.0 through 4.4, even if its value is null.
+A cell can also have an invalid or duplicate ID. Plain `--cell-ids` still
+tolerates well-formed unique IDs on older files. Run baseline comparisons
+separately. This option checks only IDs, not the full notebook schema.
+
+If you need IDs, migrate a copy to 4.5 with unique IDs on **every** cell,
+then validate the entire notebook with your target reader. If you must
+keep the older format, save a separate copy without cell IDs and check
+whether any downstream tools rely on them.
+
 ## CI and limits for notebooks
 
 ### Catch ID churn during regeneration

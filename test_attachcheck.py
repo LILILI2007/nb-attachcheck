@@ -56,6 +56,37 @@ class ExecutionCounts(unittest.TestCase):
 
 
 class CellIDs(unittest.TestCase):
+    def test_id_schema(self):
+        for minor in range(5):
+            doc = dict(nbformat=4, nbformat_minor=minor, cells=[
+                {}, {"id": "a"}, {"id": "a"}, {"id": None}])
+            self.assertEqual(cell_ids(doc, schema=True)["findings"], [
+                dict(cell=2, rule="unexpected-cell-id"),
+                dict(cell=3, rule="unexpected-cell-id"),
+                dict(cell=3, rule="duplicate-cell-id", first_cell=2),
+                dict(cell=4, rule="unexpected-cell-id"),
+                dict(cell=4, rule="invalid-cell-id")])
+
+    def test_schema_modern(self):
+        for minor in (5, 6):
+            doc = dict(nbformat=4, nbformat_minor=minor, cells=[{}, {"id": "a"}])
+            self.assertEqual(cell_ids(doc, schema=True)["findings"],
+                             [dict(cell=1, rule="missing-cell-id")])
+
+    def test_schema_cli(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "legacy.ipynb"
+            path.write_text(json.dumps(dict(nbformat=4, nbformat_minor=4, cells=[dict(id="PRIVATE")])))
+            cmd = [sys.executable, "-B", Path(__file__).with_name("attachcheck.py"),
+                   "--id-schema", path]
+            result = subprocess.run(cmd, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"Cell 1 unexpected-cell-id", result.stdout)
+            self.assertNotIn(b"PRIVATE", result.stdout + result.stderr)
+            for options in (["--id-baseline", path], ["--execution-counts"], ["--widget-views"]):
+                self.assertEqual(subprocess.run(cmd + options, capture_output=True).returncode, 2)
+
+
     def test_mixed(self):
         cells = [{"id": "X_1"}, {}, {"id": "x_1"}, {"id": "X_1"}, {"id": "X_1"}]
         self.assertEqual(cell_ids(dict(nbformat=4, nbformat_minor=5, cells=cells)),

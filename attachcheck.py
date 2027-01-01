@@ -217,7 +217,7 @@ def execution_counts(doc):
     return dict(checked=checked, findings=findings)
 
 
-def cell_ids(doc):
+def cell_ids(doc, *, schema=False):
     if not isinstance(doc, dict) or doc.get("nbformat") != 4 or not isinstance(doc.get("cells"), list):
         raise ValueError("Expected a v4 notebook with a cells array")
     minor = doc.get("nbformat_minor")
@@ -228,6 +228,8 @@ def cell_ids(doc):
     for number, cell in enumerate(doc["cells"], 1):
         if not isinstance(cell, dict):
             raise ValueError(f"Invalid cell {number}")
+        if schema and minor < 5 and "id" in cell:
+            findings.append(dict(cell=number, rule="unexpected-cell-id"))
         key = cell.get("id")
         if "id" not in cell:
             if minor >= 5:
@@ -608,6 +610,8 @@ def main():
                         help="compare IDs of unique unchanged cells against OLD (implies --cell-ids)")
     parser.add_argument("--execution-counts", action="store_true",
                         help="check execution_count fields in code cells and their outputs")
+    parser.add_argument("--id-schema", action="store_true",
+                        help="also flag IDs in notebook formats 4.0 to 4.4 (implies --cell-ids)")
     parser.add_argument("--cell-ids", action="store_true",
                         help="check original notebook cell IDs before automatic repair")
     parser.add_argument("--exported-html", action="store_true",
@@ -635,6 +639,10 @@ def main():
     if args.execution_counts and any(value for key, value in vars(args).items()
                                      if key not in ("notebooks", "json", "execution_counts")):
         parser.error("Use --execution-counts separately from other checks")
+    if args.id_schema:
+        if args.id_baseline:
+            parser.error("Use --id-schema separately from --id-baseline")
+        args.cell_ids = True
     if args.id_baseline:
         if len(args.notebooks) != 1:
             parser.error("--id-baseline requires one current notebook")
@@ -671,7 +679,7 @@ def main():
             elif args.execution_counts:
                 report = execution_counts(json.loads(text))
             elif args.cell_ids:
-                report = cell_ids(json.loads(text))
+                report = cell_ids(json.loads(text), schema=args.id_schema)
             elif args.exported_html:
                 report = inspect_export(text, args.fragments, args.static_assets, args.reveal_media)
             elif args.widget_views:
